@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       build_id:
-        description: 'Android CI Build ID (默认 ab16143355)'
+        description: 'Android CI Build ID (默认 16143355)'
         required: true
         default: '16143355'
 
@@ -19,33 +19,44 @@ jobs:
       - name: Install build dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y bc bison flex libssl-dev make python3 curl unzip
+          sudo apt-get install -y bc bison flex libssl-dev make python3 curl unzip git
 
-      - name: Download Android Clang toolchain
+      - name: Clone Android Clang toolchain (Shallow)
         run: |
-          mkdir -p clang && cd clang
-          # 下载 Android 15 GKI 6.6 对应的官方 Clang r510928
-          curl -L -o clang.tar.gz "https://android.googlesource.com/platform/prebuilts/clang/host/linux-x86/+archive/refs/heads/main/clang-r510928.tar.gz"
-          tar -xzf clang.tar.gz
-          rm clang.tar.gz
+          # 使用 git 浅克隆官方预编译 Clang 仓库，只提取 clang-r510928 目录，避免下载 HTML 错误页
+          git clone --depth=1 --filter=blob:none --sparse \
+            https://android.googlesource.com/platform/prebuilts/clang/host/linux-x86 clang-repo
+          cd clang-repo
+          git sparse-checkout set clang-r510928
+          mv clang-r510928 ../clang
+          cd .. && rm -rf clang-repo
 
       - name: Download GKI Kernel Headers & Module.symvers (Build ${{ github.event.inputs.build_id }})
         run: |
           mkdir -p kdir && cd kdir
           BUILD_ID="${{ github.event.inputs.build_id }}"
           TARGET="kernel_aarch64"
-          # 从 Google CI 拉取匹配该 Build ID 的内核头文件与符号表压缩包
+          
+          # 下载内核头文件包与符号表
           curl -fL -o kernel-headers.tar.gz "https://ci.android.com/builds/submitted/${BUILD_ID}/${TARGET}/latest/raw/kernel-headers.tar.gz"
           curl -fL -o Module.symvers "https://ci.android.com/builds/submitted/${BUILD_ID}/${TARGET}/latest/raw/Module.symvers"
+          
+          # 校验下载的是否为有效 gzip 压缩包
+          file kernel-headers.tar.gz
           tar -xzf kernel-headers.tar.gz
+
+          # 补齐 SCMI 私有协议头文件 protocols.h（防止 headers 包中缺失）
+          mkdir -p drivers/firmware/arm_scmi
+          curl -fL "https://android.googlesource.com/kernel/common/+/0908354dac1b/drivers/firmware/arm_scmi/protocols.h?format=TEXT" | base64 -d > drivers/firmware/arm_scmi/protocols.h
 
       - name: Build qcom-scmi-ro.ko
         run: |
           export PATH="$PWD/clang/bin:$PATH"
           export KDIR="$PWD/kdir"
-          # 定位头文件中的 drivers/firmware/arm_scmi 路径
+          
+          # 定位 drivers/firmware/arm_scmi 目录
           SCMI_DIR=$(find "$KDIR" -type d -path "*/drivers/firmware/arm_scmi" | head -n 1)
-          echo "Found SCMI_PROTOCOL_DIR: $SCMI_DIR"
+          echo "Using SCMI_PROTOCOL_DIR: $SCMI_DIR"
 
           make -C "$KDIR" \
             M="$PWD/kernel/src" \
