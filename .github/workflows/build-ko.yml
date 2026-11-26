@@ -1,0 +1,65 @@
+name: Build SunTuner Kernel Module (GKI 6.6.118)
+
+on:
+  workflow_dispatch:
+    inputs:
+      build_id:
+        description: 'Android CI Build ID (默认 ab16143355)'
+        required: true
+        default: '16143355'
+
+jobs:
+  build-module:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y bc bison flex libssl-dev make python3 curl unzip
+
+      - name: Download Android Clang toolchain
+        run: |
+          mkdir -p clang && cd clang
+          # 下载 Android 15 GKI 6.6 对应的官方 Clang r510928
+          curl -L -o clang.tar.gz "https://android.googlesource.com/platform/prebuilts/clang/host/linux-x86/+archive/refs/heads/main/clang-r510928.tar.gz"
+          tar -xzf clang.tar.gz
+          rm clang.tar.gz
+
+      - name: Download GKI Kernel Headers & Module.symvers (Build ${{ github.event.inputs.build_id }})
+        run: |
+          mkdir -p kdir && cd kdir
+          BUILD_ID="${{ github.event.inputs.build_id }}"
+          TARGET="kernel_aarch64"
+          # 从 Google CI 拉取匹配该 Build ID 的内核头文件与符号表压缩包
+          curl -fL -o kernel-headers.tar.gz "https://ci.android.com/builds/submitted/${BUILD_ID}/${TARGET}/latest/raw/kernel-headers.tar.gz"
+          curl -fL -o Module.symvers "https://ci.android.com/builds/submitted/${BUILD_ID}/${TARGET}/latest/raw/Module.symvers"
+          tar -xzf kernel-headers.tar.gz
+
+      - name: Build qcom-scmi-ro.ko
+        run: |
+          export PATH="$PWD/clang/bin:$PATH"
+          export KDIR="$PWD/kdir"
+          # 定位头文件中的 drivers/firmware/arm_scmi 路径
+          SCMI_DIR=$(find "$KDIR" -type d -path "*/drivers/firmware/arm_scmi" | head -n 1)
+          echo "Found SCMI_PROTOCOL_DIR: $SCMI_DIR"
+
+          make -C "$KDIR" \
+            M="$PWD/kernel/src" \
+            ARCH=arm64 \
+            LLVM=1 \
+            SCMI_PROTOCOL_DIR="$SCMI_DIR" \
+            modules
+
+      - name: Verify module vermagic
+        run: |
+          modinfo kernel/src/qcom-scmi-ro.ko
+
+      - name: Upload compiled .ko artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: qcom-scmi-ro-ab${{ github.event.inputs.build_id }}
+          path: kernel/src/*.ko
