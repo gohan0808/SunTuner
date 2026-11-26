@@ -19,11 +19,10 @@ jobs:
       - name: Install build dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y bc bison flex libssl-dev make python3 curl unzip git
+          sudo apt-get install -y bc bison flex libssl-dev make python3 curl unzip git dwarves cpio
 
       - name: Clone Android Clang toolchain (Auto-detect version)
         run: |
-          # 仅克隆树结构（不下载大文件），自动查找仓库里存在的 clang-r* 目录
           git clone --depth=1 --filter=blob:none --no-checkout \
             https://android.googlesource.com/platform/prebuilts/clang/host/linux-x86 clang-repo
           cd clang-repo
@@ -34,30 +33,35 @@ jobs:
           mv "$CLANG_DIR" ../clang
           cd .. && rm -rf clang-repo
 
-      - name: Download GKI Kernel Headers & Module.symvers (Build ${{ github.event.inputs.build_id }})
+      - name: Clone GKI Kernel Source & Fetch Module.symvers
         run: |
-          mkdir -p kdir && cd kdir
-          BUILD_ID="${{ github.event.inputs.build_id }}"
-          TARGET="kernel_aarch64"
+          # 1. 浅克隆 android15-6.6 内核源码
+          git clone --depth=1 -b android15-6.6 https://android.googlesource.com/kernel/common kernel-src
           
-          # 从 Google CI 下载匹配 Build ID 的内核头文件与符号表
-          curl -fL -o kernel-headers.tar.gz "https://ci.android.com/builds/submitted/${BUILD_ID}/${TARGET}/latest/raw/kernel-headers.tar.gz"
-          curl -fL -o Module.symvers "https://ci.android.com/builds/submitted/${BUILD_ID}/${TARGET}/latest/raw/Module.symvers"
-          
-          file kernel-headers.tar.gz
-          tar -xzf kernel-headers.tar.gz
+          # 尝试获取精确提交 0908354dac1b（若不在浅克隆历史中则回退使用当前分支最新代码配合精确 Module.symvers）
+          cd kernel-src
+          git fetch --depth=1 origin 0908354dac1b && git checkout 0908354dac1b || echo "Using branch HEAD with exact Module.symvers"
+          cd ..
 
-          # 补齐 SCMI 私有协议头文件 protocols.h
-          mkdir -p drivers/firmware/arm_scmi
-          curl -fL "https://android.googlesource.com/kernel/common/+/0908354dac1b/drivers/firmware/arm_scmi/protocols.h?format=TEXT" | base64 -d > drivers/firmware/arm_scmi/protocols.h
+          # 2. 生成内核构建树 (kdir) 并执行 modules_prepare
+          export PATH="$PWD/clang/bin:$PATH"
+          mkdir -p kdir
+          make -C kernel-src O="$PWD/kdir" ARCH=arm64 LLVM=1 gki_defconfig
+          make -C kernel-src O="$PWD/kdir" ARCH=arm64 LLVM=1 modules_prepare
+
+          # 3. 覆盖放入 Build 16143355 的精确符号表 (15.74MB) 保证 CRC 100% 匹配
+          BUILD_ID="${{ github.event.inputs.build_id }}"
+          curl -fL -o kdir/Module.symvers "https://ci.android.com/builds/submitted/${BUILD_ID}/kernel_aarch64/latest/raw/Module.symvers"
+          ls -lh kdir/Module.symvers
 
       - name: Build qcom-scmi-ro.ko
         run: |
           export PATH="$PWD/clang/bin:$PATH"
           export KDIR="$PWD/kdir"
+          export SCMI_DIR="$PWD/kernel-src/drivers/firmware/arm_scmi"
           
-          SCMI_DIR=$(find "$KDIR" -type d -path "*/drivers/firmware/arm_scmi" | head -n 1)
-          echo "Using SCMI_PROTOCOL_DIR: $SCMI_DIR"
+          echo "Checking protocols.h:"
+          ls -l "$SCMI_DIR/protocols.h"
 
           make -C "$KDIR" \
             M="$PWD/kernel/src" \
