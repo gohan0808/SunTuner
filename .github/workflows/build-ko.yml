@@ -21,14 +21,17 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y bc bison flex libssl-dev make python3 curl unzip git
 
-      - name: Clone Android Clang toolchain (Shallow)
+      - name: Clone Android Clang toolchain (Auto-detect version)
         run: |
-          # 使用 git 浅克隆官方预编译 Clang 仓库，只提取 clang-r510928 目录，避免下载 HTML 错误页
-          git clone --depth=1 --filter=blob:none --sparse \
+          # 仅克隆树结构（不下载大文件），自动查找仓库里存在的 clang-r* 目录
+          git clone --depth=1 --filter=blob:none --no-checkout \
             https://android.googlesource.com/platform/prebuilts/clang/host/linux-x86 clang-repo
           cd clang-repo
-          git sparse-checkout set clang-r510928
-          mv clang-r510928 ../clang
+          CLANG_DIR=$(git ls-tree -d --name-only HEAD | grep -E '^clang-r[0-9]+' | sort -V | tail -n 1)
+          echo "Detected Clang directory: $CLANG_DIR"
+          git sparse-checkout set "$CLANG_DIR"
+          git checkout HEAD
+          mv "$CLANG_DIR" ../clang
           cd .. && rm -rf clang-repo
 
       - name: Download GKI Kernel Headers & Module.symvers (Build ${{ github.event.inputs.build_id }})
@@ -37,15 +40,14 @@ jobs:
           BUILD_ID="${{ github.event.inputs.build_id }}"
           TARGET="kernel_aarch64"
           
-          # 下载内核头文件包与符号表
+          # 从 Google CI 下载匹配 Build ID 的内核头文件与符号表
           curl -fL -o kernel-headers.tar.gz "https://ci.android.com/builds/submitted/${BUILD_ID}/${TARGET}/latest/raw/kernel-headers.tar.gz"
           curl -fL -o Module.symvers "https://ci.android.com/builds/submitted/${BUILD_ID}/${TARGET}/latest/raw/Module.symvers"
           
-          # 校验下载的是否为有效 gzip 压缩包
           file kernel-headers.tar.gz
           tar -xzf kernel-headers.tar.gz
 
-          # 补齐 SCMI 私有协议头文件 protocols.h（防止 headers 包中缺失）
+          # 补齐 SCMI 私有协议头文件 protocols.h
           mkdir -p drivers/firmware/arm_scmi
           curl -fL "https://android.googlesource.com/kernel/common/+/0908354dac1b/drivers/firmware/arm_scmi/protocols.h?format=TEXT" | base64 -d > drivers/firmware/arm_scmi/protocols.h
 
@@ -54,7 +56,6 @@ jobs:
           export PATH="$PWD/clang/bin:$PATH"
           export KDIR="$PWD/kdir"
           
-          # 定位 drivers/firmware/arm_scmi 目录
           SCMI_DIR=$(find "$KDIR" -type d -path "*/drivers/firmware/arm_scmi" | head -n 1)
           echo "Using SCMI_PROTOCOL_DIR: $SCMI_DIR"
 
