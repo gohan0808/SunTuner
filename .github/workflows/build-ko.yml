@@ -19,7 +19,7 @@ jobs:
       - name: Install build dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y bc bison flex libssl-dev libelf-dev zlib1g-dev make python3 curl unzip git dwarves cpio jq
+          sudo apt-get install -y bc bison flex libssl-dev libelf-dev zlib1g-dev make python3 curl unzip git dwarves cpio
 
       - name: Clone Android Clang toolchain (Auto-detect version)
         run: |
@@ -45,7 +45,7 @@ jobs:
           export PATH="$PWD/clang/bin:$PATH"
           mkdir -p kdir
           make -C kernel-src O="$PWD/kdir" ARCH=arm64 LLVM=1 gki_defconfig
-          
+
           ./kernel-src/scripts/config --file kdir/.config \
             --set-str LOCALVERSION "-android15-8-g0908354dac1b-ab16143355-4k" \
             --disable LOCALVERSION_AUTO
@@ -54,14 +54,14 @@ jobs:
           # 4. 执行 modules_prepare 生成完整编译环境
           make -C kernel-src O="$PWD/kdir" ARCH=arm64 LLVM=1 modules_prepare
 
-          # 5. 自动获取 android15-6.6 分支最新有效 Build ID 并下载 KMI 符号表 (Module.symvers)
-          LATEST_BUILD=$(curl -s "https://androidbuildinternal.googleapis.com/android/internal/build/v3/builds?branch=aosp_kernel-common-android15-6.6&target=kernel_aarch64&buildAttemptStatus=complete&successful=true&maxResults=1" | jq -r '.builds[0].buildId')
-          echo "Fetched latest valid GKI 6.6 Build ID: $LATEST_BUILD"
-          
-          if [ -n "$LATEST_BUILD" ] && [ "$LATEST_BUILD" != "null" ]; then
-            curl -fL -o kdir/Module.symvers "https://ci.android.com/builds/submitted/${LATEST_BUILD}/kernel_aarch64/latest/raw/Module.symvers"
+          # 5. 直接下载目标 Build ID (16143355) 对应的官方 KMI 符号表 (Module.symvers)
+          TARGET_BUILD="16143355"
+          echo "Downloading Module.symvers for Build ID: $TARGET_BUILD"
+
+          if curl -fsSL -o kdir/Module.symvers "https://ci.android.com/builds/submitted/${TARGET_BUILD}/kernel_aarch64/latest/raw/Module.symvers"; then
+            echo "Successfully downloaded official Module.symvers for $TARGET_BUILD"
           else
-            # 备用方案：若 API 受限，直接编译内核导出符号以生成匹配的 Module.symvers
+            # 备用方案：若下载失败，直接编译内核生成匹配的 Module.symvers
             echo "Fallback: generating Module.symvers directly from kernel source..."
             make -C kernel-src O="$PWD/kdir" ARCH=arm64 LLVM=1 -j$(nproc) vmlinux modules
           fi
