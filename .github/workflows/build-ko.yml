@@ -19,7 +19,7 @@ jobs:
       - name: Install build dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y bc bison flex libssl-dev make python3 curl unzip git dwarves cpio
+          sudo apt-get install -y bc bison flex libssl-dev libelf-dev zlib1g-dev make python3 curl unzip git dwarves cpio
 
       - name: Clone Android Clang toolchain (Auto-detect version)
         run: |
@@ -33,23 +33,25 @@ jobs:
           mv "$CLANG_DIR" ../clang
           cd .. && rm -rf clang-repo
 
-      - name: Clone GKI Kernel Source & Fetch Module.symvers
+      - name: Clone GKI Kernel Source & Prepare KDIR
         run: |
           # 1. 浅克隆 android15-6.6 内核源码
           git clone --depth=1 -b android15-6.6 https://android.googlesource.com/kernel/common kernel-src
-          
-          # 尝试获取精确提交 0908354dac1b（若不在浅克隆历史中则回退使用当前分支最新代码配合精确 Module.symvers）
-          cd kernel-src
-          git fetch --depth=1 origin 0908354dac1b && git checkout 0908354dac1b || echo "Using branch HEAD with exact Module.symvers"
-          cd ..
 
-          # 2. 生成内核构建树 (kdir) 并执行 modules_prepare
+          # 2. 生成 gki_defconfig 并强制对齐精确的 vermagic 后缀 (-android15-8-g0908354dac1b-ab16143355-4k)
           export PATH="$PWD/clang/bin:$PATH"
           mkdir -p kdir
           make -C kernel-src O="$PWD/kdir" ARCH=arm64 LLVM=1 gki_defconfig
+          
+          ./kernel-src/scripts/config --file kdir/.config \
+            --set-str LOCALVERSION "-android15-8-g0908354dac1b-ab16143355-4k" \
+            --disable LOCALVERSION_AUTO
+          make -C kernel-src O="$PWD/kdir" ARCH=arm64 LLVM=1 olddefconfig
+
+          # 3. 执行 modules_prepare 生成完整编译环境
           make -C kernel-src O="$PWD/kdir" ARCH=arm64 LLVM=1 modules_prepare
 
-          # 3. 覆盖放入 Build 16143355 的精确符号表 (15.74MB) 保证 CRC 100% 匹配
+          # 4. 覆盖放入 Build 16143355 的精确符号表 (Module.symvers) 保证 CRC 100% 匹配
           BUILD_ID="${{ github.event.inputs.build_id }}"
           curl -fL -o kdir/Module.symvers "https://ci.android.com/builds/submitted/${BUILD_ID}/kernel_aarch64/latest/raw/Module.symvers"
           ls -lh kdir/Module.symvers
@@ -59,9 +61,6 @@ jobs:
           export PATH="$PWD/clang/bin:$PATH"
           export KDIR="$PWD/kdir"
           export SCMI_DIR="$PWD/kernel-src/drivers/firmware/arm_scmi"
-          
-          echo "Checking protocols.h:"
-          ls -l "$SCMI_DIR/protocols.h"
 
           make -C "$KDIR" \
             M="$PWD/kernel/src" \
