@@ -178,16 +178,16 @@ jobs:
           fetch-depth: 0
 
       - name: Prepare prebuilt directory
-        run: mkdir -p kernel/src/prebuilt/sm8750
+        run: mkdir -p kernel/prebuilt/sm8750
 
       - name: Download compiled .ko modules into kernel/src/prebuilt/sm8750
         uses: actions/download-artifact@v4
         with:
           name: suntuner-kernel-modules
-          path: kernel/src/prebuilt/sm8750
+          path: kernel/prebuilt/sm8750
 
       - name: Verify staged .ko modules
-        run: ls -lh kernel/src/prebuilt/sm8750/*.ko
+        run: ls -lh kernel/prebuilt/sm8750/*.ko
 
       - name: Select release version
         id: version
