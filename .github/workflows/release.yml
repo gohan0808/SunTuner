@@ -146,11 +146,17 @@ jobs:
           persist-credentials: false
           fetch-depth: 0
 
-      - name: Download compiled .ko modules into kernel/src/prebuild/sm8750
+      - name: Prepare prebuilt directory
+        run: mkdir -p kernel/src/prebuilt/sm8750
+
+      - name: Download compiled .ko modules into kernel/src/prebuilt/sm8750
         uses: actions/download-artifact@v4
         with:
           name: suntuner-kernel-modules
-          path: kernel/src/prebuild/sm8750
+          path: kernel/src/prebuilt/sm8750
+
+      - name: Verify staged .ko modules
+        run: ls -lh kernel/src/prebuilt/sm8750/*.ko
 
       - name: Select release version
         id: version
@@ -295,7 +301,7 @@ jobs:
           body_path: ${{ env.RELEASE_NOTES }}
           files: |
             ${{ env.RELEASE_APK }}
-            kernel/src/prebuild/sm8750/*.ko
+            kernel/src/prebuilt/sm8750/*.ko
           fail_on_unmatched_files: true
           generate_release_notes: ${{ steps.notes.outputs.generate == 'true' }}
           prerelease: ${{ contains(steps.version.outputs.version, 'beta') }}
