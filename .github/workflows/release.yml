@@ -265,7 +265,7 @@ jobs:
 
       - name: Build arm64 release APK
         run: >-
-          gradlew --no-daemon :app:assembleRelease
+          gradle --no-daemon :app:assembleRelease
           -PreleaseVersionName=${{ steps.version.outputs.version }}
           -PreleaseVersionCode=${{ steps.version.outputs.version_code }}
 
