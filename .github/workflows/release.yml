@@ -59,18 +59,28 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y bc bison flex libssl-dev libelf-dev zlib1g-dev make python3 curl unzip git dwarves cpio
 
-      - name: Clone Android Clang toolchain (Auto-detect version)
+      - name: Download Android Clang toolchain
         if: steps.ko-cache.outputs.cache-hit != 'true'
+        shell: bash
         run: |
-          git clone --depth=1 --filter=blob:none --no-checkout \
-            https://android.googlesource.com/platform/prebuilts/clang/host/linux-x86 clang-repo
-          cd clang-repo
-          CLANG_DIR=$(git ls-tree -d --name-only HEAD | grep -E '^clang-r[0-9]+' | sort -V | tail -n 1)
-          echo "Detected Clang directory: $CLANG_DIR"
-          git sparse-checkout set "$CLANG_DIR"
-          git checkout HEAD
-          mv "$CLANG_DIR" ../clang
-          cd .. && rm -rf clang-repo
+          set -euo pipefail
+          # 仅获取目录名列表，避免 git promisor remote 触发 502
+          CLANG_DIR=$(curl -fsSL --retry 3 "https://android.googlesource.com/platform/prebuilts/clang/host/linux-x86/+refs" | \
+            grep -oE 'clang-r[0-9]+' | sort -Vu | tail -n 1 || true)
+
+          if [[ -z "$CLANG_DIR" ]]; then
+            CLANG_DIR="clang-r547379"
+          fi
+          echo "Using Clang directory: $CLANG_DIR"
+
+          mkdir -p clang
+          curl -fL --retry 5 --retry-delay 5 --retry-all-errors \
+            "https://android.googlesource.com/platform/prebuilts/clang/host/linux-x86/+archive/refs/heads/main/${CLANG_DIR}.tar.gz" \
+            -o clang.tar.gz
+
+          tar -xzf clang.tar.gz -C clang
+          rm -f clang.tar.gz
+          ./clang/bin/clang --version
 
       # ------------------------------------------
       # 1. 编译 SM8750 (android15-6.6) 模块
@@ -94,7 +104,7 @@ jobs:
           make -C kernel-src-6.6 O="$PWD/kdir-6.6" ARCH=arm64 LLVM=1 modules_prepare
 
           TARGET_BUILD="16143355"
-          if curl -fsSL -o kdir-6.6/Module.symvers "https://ci.android.com/builds/submitted/${TARGET_BUILD}/kernel_aarch64/latest/raw/Module.symvers"; then
+          if curl -fsSL --retry 3 -o kdir-6.6/Module.symvers "https://ci.android.com/builds/submitted/${TARGET_BUILD}/kernel_aarch64/latest/raw/Module.symvers"; then
             echo "Successfully downloaded official Module.symvers for $TARGET_BUILD"
           else
             echo "Fallback: generating Module.symvers directly from kernel source..."
