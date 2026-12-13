@@ -250,6 +250,14 @@ jobs:
       - name: Install Android SDK and NDK
         run: sdkmanager "platforms;android-37.0" "build-tools;36.0.0" "ndk;27.3.13750724"
 
+      - name: Ensure Gradle 9.5.0 Wrapper
+        run: |
+          if [ ! -f "gradle/wrapper/gradle-wrapper.jar" ] || [ ! -f "gradlew" ]; then
+            echo "Gradle wrapper missing, generating wrapper for Gradle 9.5.0..."
+            gradle wrapper --gradle-version 9.5.0
+            chmod +x gradlew
+          fi
+
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v6
 
