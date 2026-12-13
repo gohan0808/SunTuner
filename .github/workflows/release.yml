@@ -34,7 +34,7 @@ concurrency:
 
 jobs:
   # ==========================================
-  # Job 1: 编译或恢复缓存的 GKI 6.6 内核模块 (*.ko)
+  # Job 1: 编译或恢复缓存的内核模块 (*.ko)
   # ==========================================
   build-kernel-module:
     runs-on: ubuntu-latest
@@ -50,8 +50,8 @@ jobs:
         uses: actions/cache@v4
         with:
           path: kernel/src/out
-          # 当 sublevel 或 kernel/src 源码发生任何变动时，自动失效并触发重新编译
-          key: suntuner-ko-gki6.6.${{ inputs.sublevel || '118' }}-ab16143355-${{ hashFiles('kernel/src/**') }}
+          # 升级缓存 Key 版本以包含 sm8850 模块
+          key: suntuner-ko-v2-gki6.6.${{ inputs.sublevel || '118' }}-ab16143355-${{ hashFiles('kernel/src/**') }}
 
       - name: Install kernel build dependencies
         if: steps.ko-cache.outputs.cache-hit != 'true'
@@ -72,78 +72,102 @@ jobs:
           mv "$CLANG_DIR" ../clang
           cd .. && rm -rf clang-repo
 
-      - name: Clone GKI Kernel Source & Prepare KDIR
+      # ------------------------------------------
+      # 1. 编译 SM8750 (android15-6.6) 模块
+      # ------------------------------------------
+      - name: Clone GKI 6.6 Source & Prepare KDIR (sm8750)
         if: steps.ko-cache.outputs.cache-hit != 'true'
         env:
           SUBLEVEL: ${{ inputs.sublevel || '118' }}
         run: |
-          # 1. 浅克隆 android15-6.6 内核源码
-          git clone --depth=1 -b android15-6.6 https://android.googlesource.com/kernel/common kernel-src
+          git clone --depth=1 -b android15-6.6 https://android.googlesource.com/kernel/common kernel-src-6.6
+          sed -i "s/^SUBLEVEL = .*/SUBLEVEL = ${SUBLEVEL}/" kernel-src-6.6/Makefile
 
-          # 2. 锁定 Makefile 小版本号，确保与目标 GKI 版本一致
-          sed -i "s/^SUBLEVEL = .*/SUBLEVEL = ${SUBLEVEL}/" kernel-src/Makefile
-
-          # 3. 生成 gki_defconfig 并强制对齐精确的 vermagic 后缀
           export PATH="$PWD/clang/bin:$PATH"
-          mkdir -p kdir
-          make -C kernel-src O="$PWD/kdir" ARCH=arm64 LLVM=1 gki_defconfig
+          mkdir -p kdir-6.6
+          make -C kernel-src-6.6 O="$PWD/kdir-6.6" ARCH=arm64 LLVM=1 gki_defconfig
 
-          ./kernel-src/scripts/config --file kdir/.config \
+          ./kernel-src-6.6/scripts/config --file kdir-6.6/.config \
             --set-str LOCALVERSION "-android15-8-g0908354dac1b-ab16143355-4k" \
             --disable LOCALVERSION_AUTO
-          make -C kernel-src O="$PWD/kdir" ARCH=arm64 LLVM=1 olddefconfig
+          make -C kernel-src-6.6 O="$PWD/kdir-6.6" ARCH=arm64 LLVM=1 olddefconfig
+          make -C kernel-src-6.6 O="$PWD/kdir-6.6" ARCH=arm64 LLVM=1 modules_prepare
 
-          # 4. 执行 modules_prepare 生成完整编译环境
-          make -C kernel-src O="$PWD/kdir" ARCH=arm64 LLVM=1 modules_prepare
-
-          # 5. 下载目标 Build ID (16143355) 对应的官方 KMI 符号表 (Module.symvers)
           TARGET_BUILD="16143355"
-          echo "Downloading Module.symvers for Build ID: $TARGET_BUILD"
-
-          if curl -fsSL -o kdir/Module.symvers "https://ci.android.com/builds/submitted/${TARGET_BUILD}/kernel_aarch64/latest/raw/Module.symvers"; then
+          if curl -fsSL -o kdir-6.6/Module.symvers "https://ci.android.com/builds/submitted/${TARGET_BUILD}/kernel_aarch64/latest/raw/Module.symvers"; then
             echo "Successfully downloaded official Module.symvers for $TARGET_BUILD"
           else
             echo "Fallback: generating Module.symvers directly from kernel source..."
-            make -C kernel-src O="$PWD/kdir" ARCH=arm64 LLVM=1 -j$(nproc) vmlinux modules
+            make -C kernel-src-6.6 O="$PWD/kdir-6.6" ARCH=arm64 LLVM=1 -j$(nproc) vmlinux modules
           fi
-          ls -lh kdir/Module.symvers
 
-      - name: Build all kernel modules
-        if: steps.ko-cache.outputs.cache-hit != 'true'
-        run: |
-          export PATH="$PWD/clang/bin:$PATH"
-          export KDIR="$PWD/kdir"
-          export SCMI_DIR="$PWD/kernel-src/drivers/firmware/arm_scmi"
-
-          make -C "$KDIR" \
-            M="$PWD/kernel/src" \
-            ARCH=arm64 \
-            LLVM=1 \
-            SCMI_PROTOCOL_DIR="$SCMI_DIR" \
-            modules
-
-      - name: Rename and stage compiled .ko modules
+      - name: Build sm8750 kernel modules
         if: steps.ko-cache.outputs.cache-hit != 'true'
         shell: bash
         run: |
           set -euo pipefail
-          mkdir -p kernel/src/out
+          export PATH="$PWD/clang/bin:$PATH"
+          export KDIR="$PWD/kdir-6.6"
+          export SCMI_DIR="$PWD/kernel-src-6.6/drivers/firmware/arm_scmi"
 
-          # 将编译出的原始文件名重命名为 App 预期的标准短文件名
-          cp -v kernel/src/sm8750_acd_observer.ko kernel/src/out/acd-observer.ko
-          cp -v kernel/src/sm8750_pvc_corr_ro.ko kernel/src/out/pvc-corr-ro.ko
-          cp -v kernel/src/qcom-scmi-ro.ko       kernel/src/out/qcom-scmi-ro.ko
-          cp -v kernel/src/sm8750_stress_qos.ko  kernel/src/out/stress-qos.ko
+          make -C "$KDIR" M="$PWD/kernel/src" ARCH=arm64 LLVM=1 SCMI_PROTOCOL_DIR="$SCMI_DIR" modules
+
+          mkdir -p kernel/src/out/sm8750
+          cp -v kernel/src/sm8750_acd_observer.ko kernel/src/out/sm8750/acd-observer.ko
+          cp -v kernel/src/sm8750_pvc_corr_ro.ko kernel/src/out/sm8750/pvc-corr-ro.ko
+          cp -v kernel/src/qcom-scmi-ro.ko       kernel/src/out/sm8750/qcom-scmi-ro.ko
+          cp -v kernel/src/sm8750_stress_qos.ko  kernel/src/out/sm8750/stress-qos.ko
+
+          # 清理中间产物，避免污染下一个目标编译
+          make -C "$KDIR" M="$PWD/kernel/src" ARCH=arm64 LLVM=1 clean
+
+      # ------------------------------------------
+      # 2. 编译 SM8850 (android16-6.12 / android16-5-4k) 模块
+      # ------------------------------------------
+      - name: Clone GKI 6.12 Source & Prepare KDIR (sm8850)
+        if: steps.ko-cache.outputs.cache-hit != 'true'
+        run: |
+          git clone --depth=1 -b android16-6.12 https://android.googlesource.com/kernel/common kernel-src-6.12
+
+          export PATH="$PWD/clang/bin:$PATH"
+          mkdir -p kdir-6.12
+          make -C kernel-src-6.12 O="$PWD/kdir-6.12" ARCH=arm64 LLVM=1 gki_defconfig
+
+          ./kernel-src-6.12/scripts/config --file kdir-6.12/.config \
+            --set-str LOCALVERSION "-android16-5-4k" \
+            --disable LOCALVERSION_AUTO
+          make -C kernel-src-6.12 O="$PWD/kdir-6.12" ARCH=arm64 LLVM=1 olddefconfig
+          make -C kernel-src-6.12 O="$PWD/kdir-6.12" ARCH=arm64 LLVM=1 modules_prepare
+          make -C kernel-src-6.12 O="$PWD/kdir-6.12" ARCH=arm64 LLVM=1 -j$(nproc) vmlinux modules
+
+      - name: Build sm8850 kernel modules
+        if: steps.ko-cache.outputs.cache-hit != 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+          export PATH="$PWD/clang/bin:$PATH"
+          export KDIR="$PWD/kdir-6.12"
+          export SCMI_DIR="$PWD/kernel-src-6.12/drivers/firmware/arm_scmi"
+
+          make -C "$KDIR" M="$PWD/kernel/src" ARCH=arm64 LLVM=1 SCMI_PROTOCOL_DIR="$SCMI_DIR" modules
+
+          mkdir -p kernel/src/out/sm8850/android16-5-4k
+          cp -v kernel/src/qcom-scmi-ro.ko kernel/src/out/sm8850/android16-5-4k/qcom-scmi-ro.ko
+          # 如果 sm8850 目录下还需要其他 .ko，可按需取消下面注释：
+          # cp -v kernel/src/sm8750_acd_observer.ko kernel/src/out/sm8850/android16-5-4k/acd-observer.ko
+          # cp -v kernel/src/sm8750_pvc_corr_ro.ko kernel/src/out/sm8850/android16-5-4k/pvc-corr-ro.ko
+          # cp -v kernel/src/sm8750_stress_qos.ko  kernel/src/out/sm8850/android16-5-4k/stress-qos.ko
 
       - name: Verify .ko modules (from cache or fresh build)
         shell: bash
         run: |
           set -euo pipefail
           EXPECTED_MODULES=(
-            "acd-observer.ko"
-            "pvc-corr-ro.ko"
-            "qcom-scmi-ro.ko"
-            "stress-qos.ko"
+            "sm8750/acd-observer.ko"
+            "sm8750/pvc-corr-ro.ko"
+            "sm8750/qcom-scmi-ro.ko"
+            "sm8750/stress-qos.ko"
+            "sm8850/android16-5-4k/qcom-scmi-ro.ko"
           )
           for mod in "${EXPECTED_MODULES[@]}"; do
             ko_path="kernel/src/out/${mod}"
@@ -159,7 +183,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: suntuner-kernel-modules
-          path: kernel/src/out/*.ko
+          path: kernel/src/out/**/*.ko
           if-no-files-found: error
           retention-days: 1
 
@@ -178,16 +202,20 @@ jobs:
           fetch-depth: 0
 
       - name: Prepare prebuilt directory
-        run: mkdir -p kernel/prebuilt/sm8750
+        run: |
+          mkdir -p kernel/prebuilt/sm8750
+          mkdir -p kernel/prebuilt/sm8850/android16-5-4k
 
-      - name: Download compiled .ko modules into kernel/src/prebuilt/sm8750
+      - name: Download compiled .ko modules into kernel/prebuilt
         uses: actions/download-artifact@v4
         with:
           name: suntuner-kernel-modules
-          path: kernel/prebuilt/sm8750
+          path: kernel/prebuilt
 
       - name: Verify staged .ko modules
-        run: ls -lh kernel/prebuilt/sm8750/*.ko
+        run: |
+          ls -lh kernel/prebuilt/sm8750/*.ko
+          ls -lh kernel/prebuilt/sm8850/android16-5-4k/*.ko
 
       - name: Select release version
         id: version
@@ -334,7 +362,6 @@ jobs:
           body_path: ${{ env.RELEASE_NOTES }}
           files: |
             ${{ env.RELEASE_APK }}
-            kernel/src/prebuilt/sm8750/*.ko
           fail_on_unmatched_files: true
           generate_release_notes: ${{ steps.notes.outputs.generate == 'true' }}
           prerelease: ${{ contains(steps.version.outputs.version, 'beta') }}
