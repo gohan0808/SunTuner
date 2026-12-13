@@ -11,6 +11,11 @@ on:
         description: Android versionCode (must increase for every release)
         required: true
         type: string
+      sublevel:
+        description: 目标内核修订号 (6.6.118 填 118)
+        required: false
+        default: '118'
+        type: string
   push:
     tags:
       - "v*"
@@ -23,7 +28,115 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  # ==========================================
+  # Job 1: 编译全部 GKI 6.6 内核模块 (*.ko)
+  # ==========================================
+  build-kernel-module:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+
+      - name: Install kernel build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y bc bison flex libssl-dev libelf-dev zlib1g-dev make python3 curl unzip git dwarves cpio
+
+      - name: Clone Android Clang toolchain (Auto-detect version)
+        run: |
+          git clone --depth=1 --filter=blob:none --no-checkout \
+            https://android.googlesource.com/platform/prebuilts/clang/host/linux-x86 clang-repo
+          cd clang-repo
+          CLANG_DIR=$(git ls-tree -d --name-only HEAD | grep -E '^clang-r[0-9]+' | sort -V | tail -n 1)
+          echo "Detected Clang directory: $CLANG_DIR"
+          git sparse-checkout set "$CLANG_DIR"
+          git checkout HEAD
+          mv "$CLANG_DIR" ../clang
+          cd .. && rm -rf clang-repo
+
+      - name: Clone GKI Kernel Source & Prepare KDIR
+        env:
+          SUBLEVEL: ${{ inputs.sublevel || '118' }}
+        run: |
+          # 1. 浅克隆 android15-6.6 内核源码
+          git clone --depth=1 -b android15-6.6 https://android.googlesource.com/kernel/common kernel-src
+
+          # 2. 锁定 Makefile 小版本号，确保与目标 GKI 版本一致
+          sed -i "s/^SUBLEVEL = .*/SUBLEVEL = ${SUBLEVEL}/" kernel-src/Makefile
+
+          # 3. 生成 gki_defconfig 并强制对齐精确的 vermagic 后缀
+          export PATH="$PWD/clang/bin:$PATH"
+          mkdir -p kdir
+          make -C kernel-src O="$PWD/kdir" ARCH=arm64 LLVM=1 gki_defconfig
+
+          ./kernel-src/scripts/config --file kdir/.config \
+            --set-str LOCALVERSION "-android15-8-g0908354dac1b-ab16143355-4k" \
+            --disable LOCALVERSION_AUTO
+          make -C kernel-src O="$PWD/kdir" ARCH=arm64 LLVM=1 olddefconfig
+
+          # 4. 执行 modules_prepare 生成完整编译环境
+          make -C kernel-src O="$PWD/kdir" ARCH=arm64 LLVM=1 modules_prepare
+
+          # 5. 下载目标 Build ID (16143355) 对应的官方 KMI 符号表 (Module.symvers)
+          TARGET_BUILD="16143355"
+          echo "Downloading Module.symvers for Build ID: $TARGET_BUILD"
+
+          if curl -fsSL -o kdir/Module.symvers "https://ci.android.com/builds/submitted/${TARGET_BUILD}/kernel_aarch64/latest/raw/Module.symvers"; then
+            echo "Successfully downloaded official Module.symvers for $TARGET_BUILD"
+          else
+            echo "Fallback: generating Module.symvers directly from kernel source..."
+            make -C kernel-src O="$PWD/kdir" ARCH=arm64 LLVM=1 -j$(nproc) vmlinux modules
+          fi
+          ls -lh kdir/Module.symvers
+
+      - name: Build all kernel modules
+        run: |
+          export PATH="$PWD/clang/bin:$PATH"
+          export KDIR="$PWD/kdir"
+          export SCMI_DIR="$PWD/kernel-src/drivers/firmware/arm_scmi"
+
+          make -C "$KDIR" \
+            M="$PWD/kernel/src" \
+            ARCH=arm64 \
+            LLVM=1 \
+            SCMI_PROTOCOL_DIR="$SCMI_DIR" \
+            modules
+
+      - name: Verify all compiled .ko modules
+        shell: bash
+        run: |
+          set -euo pipefail
+          EXPECTED_MODULES=(
+            "acd-observer.ko"
+            "pvc-corr-ro.ko"
+            "qcom-scmi-ro.ko"
+            "stress-qos.ko"
+          )
+          for mod in "${EXPECTED_MODULES[@]}"; do
+            ko_path="kernel/src/${mod}"
+            if [[ ! -f "$ko_path" ]]; then
+              echo "::error::Expected kernel module missing: $ko_path"
+              exit 1
+            fi
+            echo "=== Verifying $mod ==="
+            modinfo "$ko_path"
+          done
+
+      - name: Stage compiled .ko modules for Android build
+        uses: actions/upload-artifact@v4
+        with:
+          name: suntuner-kernel-modules
+          path: kernel/src/*.ko
+          if-no-files-found: error
+          retention-days: 1
+
+  # ==========================================
+  # Job 2: 打包、签名并发布 Android Release
+  # ==========================================
   release:
+    needs: build-kernel-module
     runs-on: ubuntu-latest
     environment: release
     steps:
@@ -32,6 +145,12 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 0
+
+      - name: Download compiled .ko modules into kernel/src/prebuild/sm8750
+        uses: actions/download-artifact@v4
+        with:
+          name: suntuner-kernel-modules
+          path: kernel/src/prebuild/sm8750
 
       - name: Select release version
         id: version
@@ -105,7 +224,7 @@ jobs:
             echo "::warning::No changelog entry for $VERSION; GitHub will generate release notes."
             echo "generate=true" >> "$GITHUB_OUTPUT"
           fi
-          printf '\n## 安装\n下载并安装下方签名的 APK。使用前请确认设备和 CDT 兼容性。\n' >> "$notes"
+          printf '\n## 安装\n下载并安装下方签名的 APK（已内置 GKI 6.6.%s 全套内核模块）。使用前请确认设备和 CDT 兼容性。\n' "${{ inputs.sublevel || '118' }}" >> "$notes"
           echo "RELEASE_NOTES=$notes" >> "$GITHUB_ENV"
 
       - name: Test CDT Key 7 layouts and recovery
@@ -174,7 +293,9 @@ jobs:
           target_commitish: ${{ github.sha }}
           name: SunTuner ${{ steps.version.outputs.version }}
           body_path: ${{ env.RELEASE_NOTES }}
-          files: ${{ env.RELEASE_APK }}
+          files: |
+            ${{ env.RELEASE_APK }}
+            kernel/src/prebuild/sm8750/*.ko
           fail_on_unmatched_files: true
           generate_release_notes: ${{ steps.notes.outputs.generate == 'true' }}
           prerelease: ${{ contains(steps.version.outputs.version, 'beta') }}
