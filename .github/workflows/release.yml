@@ -29,7 +29,7 @@ concurrency:
 
 jobs:
   # ==========================================
-  # Job 1: 编译全部 GKI 6.6 内核模块 (*.ko)
+  # Job 1: 编译全部 GKI 6.6 内核模块并规范化命名
   # ==========================================
   build-kernel-module:
     runs-on: ubuntu-latest
@@ -104,10 +104,18 @@ jobs:
             SCMI_PROTOCOL_DIR="$SCMI_DIR" \
             modules
 
-      - name: Verify all compiled .ko modules
+      - name: Rename and verify compiled .ko modules
         shell: bash
         run: |
           set -euo pipefail
+          mkdir -p kernel/src/out
+
+          # 将编译出的原始文件名重命名为 App 预期的标准短文件名
+          cp -v kernel/src/sm8750_acd_observer.ko kernel/src/prebuilt/acd-observer.ko
+          cp -v kernel/src/sm8750_pvc_corr_ro.ko kernel/src/prebuilt/pvc-corr-ro.ko
+          cp -v kernel/src/qcom-scmi-ro.ko       kernel/src/prebuilt/qcom-scmi-ro.ko
+          cp -v kernel/src/sm8750_stress_qos.ko  kernel/src/prebuilt/stress-qos.ko
+
           EXPECTED_MODULES=(
             "acd-observer.ko"
             "pvc-corr-ro.ko"
@@ -115,7 +123,7 @@ jobs:
             "stress-qos.ko"
           )
           for mod in "${EXPECTED_MODULES[@]}"; do
-            ko_path="kernel/src/${mod}"
+            ko_path="kernel/src/prebuilt/${mod}"
             if [[ ! -f "$ko_path" ]]; then
               echo "::error::Expected kernel module missing: $ko_path"
               exit 1
@@ -124,11 +132,11 @@ jobs:
             modinfo "$ko_path"
           done
 
-      - name: Stage compiled .ko modules for Android build
+      - name: Stage renamed .ko modules for Android build
         uses: actions/upload-artifact@v4
         with:
           name: suntuner-kernel-modules
-          path: kernel/src/*.ko
+          path: kernel/src/prebuilt/*.ko
           if-no-files-found: error
           retention-days: 1
 
@@ -250,20 +258,14 @@ jobs:
       - name: Install Android SDK and NDK
         run: sdkmanager "platforms;android-37.0" "build-tools;36.0.0" "ndk;27.3.13750724"
 
-      - name: Ensure Gradle 9.5.0 Wrapper
-        run: |
-          if [ ! -f "gradle/wrapper/gradle-wrapper.jar" ] || [ ! -f "gradlew" ]; then
-            echo "Gradle wrapper missing, generating wrapper for Gradle 9.5.0..."
-            gradle wrapper --gradle-version 9.5.0
-            chmod +x gradlew
-          fi
-
-      - name: Set up Gradle
+      - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v6
+        with:
+          gradle-version: '9.5.0'
 
       - name: Build arm64 release APK
         run: >-
-          ./gradlew --no-daemon :app:assembleRelease
+          gradlew --no-daemon :app:assembleRelease
           -PreleaseVersionName=${{ steps.version.outputs.version }}
           -PreleaseVersionCode=${{ steps.version.outputs.version_code }}
 
