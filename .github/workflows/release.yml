@@ -130,40 +130,6 @@ jobs:
 
           make -C "$KDIR" M="$PWD/kernel/src" ARCH=arm64 LLVM=1 clean
 
-      # ------------------------------------------
-      # 2. 编译 SM8850 (android16-5-4k & android16-6-4k) 模块
-      # ------------------------------------------
-      - name: Clone GKI 6.12 Source & Build sm8850 variants
-        if: steps.ko-cache.outputs.cache-hit != 'true'
-        shell: bash
-        run: |
-          set -euo pipefail
-          git clone --depth=1 -b android16-6.12 https://android.googlesource.com/kernel/common kernel-src-6.12
-
-          export PATH="$PWD/clang/bin:$PATH"
-          export KDIR="$PWD/kdir-6.12"
-          export SCMI_DIR="$PWD/kernel-src-6.12/drivers/firmware/arm_scmi"
-          mkdir -p "$KDIR"
-          make -C kernel-src-6.12 O="$KDIR" ARCH=arm64 LLVM=1 gki_defconfig
-
-          # 依次编译 android16-5-4k 和 android16-6-4k 两个变体
-          for VARIANT in "android16-5-4k" "android16-6-4k"; do
-            echo "=== Building sm8850 for ${VARIANT} ==="
-            ./kernel-src-6.12/scripts/config --file "$KDIR/.config" \
-              --set-str LOCALVERSION "-${VARIANT}" \
-              --disable LOCALVERSION_AUTO
-            make -C kernel-src-6.12 O="$KDIR" ARCH=arm64 LLVM=1 olddefconfig
-            make -C kernel-src-6.12 O="$KDIR" ARCH=arm64 LLVM=1 modules_prepare
-            make -C kernel-src-6.12 O="$KDIR" ARCH=arm64 LLVM=1 -j$(nproc) modules
-
-            make -C "$KDIR" M="$PWD/kernel/src" ARCH=arm64 LLVM=1 SCMI_PROTOCOL_DIR="$SCMI_DIR" modules
-
-            mkdir -p "kernel/src/out/sm8850/${VARIANT}"
-            cp -v kernel/src/qcom-scmi-ro.ko "kernel/src/out/sm8850/${VARIANT}/qcom-scmi-ro.ko"
-
-            make -C "$KDIR" M="$PWD/kernel/src" ARCH=arm64 LLVM=1 clean
-          done
-
       - name: Verify .ko modules (from cache or fresh build)
         shell: bash
         run: |
@@ -173,8 +139,6 @@ jobs:
             "sm8750/pvc-corr-ro.ko"
             "sm8750/qcom-scmi-ro.ko"
             "sm8750/stress-qos.ko"
-            "sm8850/android16-5-4k/qcom-scmi-ro.ko"
-            "sm8850/android16-6-4k/qcom-scmi-ro.ko"
           )
           for mod in "${EXPECTED_MODULES[@]}"; do
             ko_path="kernel/src/out/${mod}"
@@ -211,8 +175,6 @@ jobs:
       - name: Prepare prebuilt directory
         run: |
           mkdir -p kernel/prebuilt/sm8750
-          mkdir -p kernel/prebuilt/sm8850/android16-5-4k
-          mkdir -p kernel/prebuilt/sm8850/android16-6-4k
 
       - name: Download compiled .ko modules into kernel/prebuilt
         uses: actions/download-artifact@v4
@@ -223,8 +185,6 @@ jobs:
       - name: Verify staged .ko modules
         run: |
           ls -lh kernel/prebuilt/sm8750/*.ko
-          ls -lh kernel/prebuilt/sm8850/android16-5-4k/*.ko
-          ls -lh kernel/prebuilt/sm8850/android16-6-4k/*.ko
 
       - name: Select release version
         id: version
