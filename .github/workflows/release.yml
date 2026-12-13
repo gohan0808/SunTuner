@@ -16,6 +16,11 @@ on:
         required: false
         default: '118'
         type: string
+      force_rebuild_ko:
+        description: 强制重新编译内核模块（忽略缓存）
+        required: false
+        default: false
+        type: boolean
   push:
     tags:
       - "v*"
@@ -29,7 +34,7 @@ concurrency:
 
 jobs:
   # ==========================================
-  # Job 1: 编译全部 GKI 6.6 内核模块并规范化命名
+  # Job 1: 编译或恢复缓存的 GKI 6.6 内核模块 (*.ko)
   # ==========================================
   build-kernel-module:
     runs-on: ubuntu-latest
@@ -39,12 +44,23 @@ jobs:
         with:
           persist-credentials: false
 
+      - name: Restore cached .ko modules
+        id: ko-cache
+        if: ${{ !inputs.force_rebuild_ko }}
+        uses: actions/cache@v4
+        with:
+          path: kernel/src/out
+          # 当 sublevel 或 kernel/src 源码发生任何变动时，自动失效并触发重新编译
+          key: suntuner-ko-gki6.6.${{ inputs.sublevel || '118' }}-ab16143355-${{ hashFiles('kernel/src/**') }}
+
       - name: Install kernel build dependencies
+        if: steps.ko-cache.outputs.cache-hit != 'true'
         run: |
           sudo apt-get update
           sudo apt-get install -y bc bison flex libssl-dev libelf-dev zlib1g-dev make python3 curl unzip git dwarves cpio
 
       - name: Clone Android Clang toolchain (Auto-detect version)
+        if: steps.ko-cache.outputs.cache-hit != 'true'
         run: |
           git clone --depth=1 --filter=blob:none --no-checkout \
             https://android.googlesource.com/platform/prebuilts/clang/host/linux-x86 clang-repo
@@ -57,6 +73,7 @@ jobs:
           cd .. && rm -rf clang-repo
 
       - name: Clone GKI Kernel Source & Prepare KDIR
+        if: steps.ko-cache.outputs.cache-hit != 'true'
         env:
           SUBLEVEL: ${{ inputs.sublevel || '118' }}
         run: |
@@ -92,6 +109,7 @@ jobs:
           ls -lh kdir/Module.symvers
 
       - name: Build all kernel modules
+        if: steps.ko-cache.outputs.cache-hit != 'true'
         run: |
           export PATH="$PWD/clang/bin:$PATH"
           export KDIR="$PWD/kdir"
@@ -104,18 +122,23 @@ jobs:
             SCMI_PROTOCOL_DIR="$SCMI_DIR" \
             modules
 
-      - name: Rename and verify compiled .ko modules
+      - name: Rename and stage compiled .ko modules
+        if: steps.ko-cache.outputs.cache-hit != 'true'
         shell: bash
         run: |
           set -euo pipefail
           mkdir -p kernel/src/out
 
           # 将编译出的原始文件名重命名为 App 预期的标准短文件名
-          cp -v kernel/src/sm8750_acd_observer.ko kernel/src/prebuilt/acd-observer.ko
-          cp -v kernel/src/sm8750_pvc_corr_ro.ko kernel/src/prebuilt/pvc-corr-ro.ko
-          cp -v kernel/src/qcom-scmi-ro.ko       kernel/src/prebuilt/qcom-scmi-ro.ko
-          cp -v kernel/src/sm8750_stress_qos.ko  kernel/src/prebuilt/stress-qos.ko
+          cp -v kernel/src/sm8750_acd_observer.ko kernel/src/out/acd-observer.ko
+          cp -v kernel/src/sm8750_pvc_corr_ro.ko kernel/src/out/pvc-corr-ro.ko
+          cp -v kernel/src/qcom-scmi-ro.ko       kernel/src/out/qcom-scmi-ro.ko
+          cp -v kernel/src/sm8750_stress_qos.ko  kernel/src/out/stress-qos.ko
 
+      - name: Verify .ko modules (from cache or fresh build)
+        shell: bash
+        run: |
+          set -euo pipefail
           EXPECTED_MODULES=(
             "acd-observer.ko"
             "pvc-corr-ro.ko"
@@ -123,7 +146,7 @@ jobs:
             "stress-qos.ko"
           )
           for mod in "${EXPECTED_MODULES[@]}"; do
-            ko_path="kernel/src/prebuilt/${mod}"
+            ko_path="kernel/src/out/${mod}"
             if [[ ! -f "$ko_path" ]]; then
               echo "::error::Expected kernel module missing: $ko_path"
               exit 1
@@ -132,11 +155,11 @@ jobs:
             modinfo "$ko_path"
           done
 
-      - name: Stage renamed .ko modules for Android build
+      - name: Stage .ko modules for Android build
         uses: actions/upload-artifact@v4
         with:
           name: suntuner-kernel-modules
-          path: kernel/src/prebuilt/*.ko
+          path: kernel/src/out/*.ko
           if-no-files-found: error
           retention-days: 1
 
