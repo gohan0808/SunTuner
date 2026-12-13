@@ -122,11 +122,11 @@ jobs:
 
           make -C "$KDIR" M="$PWD/kernel/src" ARCH=arm64 LLVM=1 SCMI_PROTOCOL_DIR="$SCMI_DIR" modules
 
-          mkdir -p kernel/src/out/sm8750
-          cp -v kernel/src/sm8750_acd_observer.ko kernel/src/out/sm8750/acd-observer.ko
-          cp -v kernel/src/sm8750_pvc_corr_ro.ko kernel/src/out/sm8750/pvc-corr-ro.ko
-          cp -v kernel/src/qcom-scmi-ro.ko       kernel/src/out/sm8750/qcom-scmi-ro.ko
-          cp -v kernel/src/sm8750_stress_qos.ko  kernel/src/out/sm8750/stress-qos.ko
+          mkdir -p kernel/out/sm8750
+          cp -v kernel/src/sm8750_acd_observer.ko kernel/out/sm8750/acd-observer.ko
+          cp -v kernel/src/sm8750_pvc_corr_ro.ko kernel/out/sm8750/pvc-corr-ro.ko
+          cp -v kernel/src/qcom-scmi-ro.ko       kernel/out/sm8750/qcom-scmi-ro.ko
+          cp -v kernel/src/sm8750_stress_qos.ko  kernel/out/sm8750/stress-qos.ko
 
           make -C "$KDIR" M="$PWD/kernel/src" ARCH=arm64 LLVM=1 clean
 
@@ -141,7 +141,7 @@ jobs:
             "sm8750/stress-qos.ko"
           )
           for mod in "${EXPECTED_MODULES[@]}"; do
-            ko_path="kernel/src/out/${mod}"
+            ko_path="kernel/out/${mod}"
             if [[ ! -f "$ko_path" ]]; then
               echo "::error::Expected kernel module missing: $ko_path"
               exit 1
@@ -154,7 +154,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: suntuner-kernel-modules
-          path: kernel/src/out/**/*.ko
+          path: kernel/out/**/*.ko
           if-no-files-found: error
           retention-days: 1
 
