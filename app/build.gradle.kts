@@ -14,8 +14,8 @@ android {
         applicationId = "io.washy.sm8750.tuner"
         minSdk = 30
         targetSdk = 36
-        versionCode = providers.gradleProperty("releaseVersionCode").orElse("20").get().toInt()
-        versionName = providers.gradleProperty("releaseVersionName").orElse("0.5.4beta").get()
+        versionCode = providers.gradleProperty("releaseVersionCode").orElse("21").get().toInt()
+        versionName = providers.gradleProperty("releaseVersionName").orElse("0.5.5beta").get()
     }
 
     buildTypes {
@@ -102,6 +102,7 @@ android.sourceSets["main"].assets.directories.addAll(listOf(generatedAssets.get(
 tasks.named("preBuild") { dependsOn(generateBackend, buildLoadWorker, buildCdtTool, buildCrashLogFilter) }
 
 dependencies {
+    testImplementation("junit:junit:4.13.2")
     implementation(platform("androidx.compose:compose-bom:2026.11.01"))
     implementation("androidx.activity:activity-compose:1.12.4")
     implementation("androidx.lifecycle:lifecycle-viewmodel-ktx:2.10.0")

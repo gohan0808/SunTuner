@@ -14,6 +14,7 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -134,6 +135,9 @@ class MainActivity : ComponentActivity() {
             val cdtBackupPicker = rememberLauncherForActivityResult(
                 ActivityResultContracts.CreateDocument("application/octet-stream"),
             ) { uri -> uri?.let(model::backupCdt) }
+            val cdtBuiltExportPicker = rememberLauncherForActivityResult(
+                ActivityResultContracts.CreateDocument("application/octet-stream"),
+            ) { uri -> uri?.let(model::exportBuiltCdt) }
             val cdtRestorePicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
                 uri?.let { model.restoreCdt(source = it) }
             }
@@ -166,6 +170,11 @@ class MainActivity : ComponentActivity() {
                         cdtBackupPicker.launch("SunTuner-$modelName-CDT.img")
                     },
                     onDismissCdtBackupResult = model::dismissCdtBackupResult,
+                    onExportBuiltCdt = {
+                        val modelName = android.os.Build.MODEL.replace(Regex("[^A-Za-z0-9_-]"), "_").take(40)
+                        cdtBuiltExportPicker.launch("SunTuner-$modelName-CDT-Key7.img")
+                    },
+                    onDismissCdtWriteFailurePrompt = model::dismissCdtWriteFailurePrompt,
                     onEnableCdt = model::enableCdt,
                     onRestoreCdt = { model.restoreCdt(fallbackClean = false) },
                     onRestoreCdtFromFile = { cdtRestorePicker.launch(arrayOf("*/*")) },
@@ -237,6 +246,8 @@ private fun TunerApp(
     onDismissCdtLogExportResult: () -> Unit,
     onBackupCdt: () -> Unit,
     onDismissCdtBackupResult: () -> Unit,
+    onExportBuiltCdt: () -> Unit,
+    onDismissCdtWriteFailurePrompt: () -> Unit,
     onEnableCdt: () -> Unit,
     onRestoreCdt: () -> Unit,
     onRestoreCdtFromFile: () -> Unit,
@@ -279,13 +290,43 @@ private fun TunerApp(
         )
     }
 
-    state.cdtBackupResult?.let { result ->
+    state.cdtWriteFailurePrompt?.let { prompt ->
         AlertDialog(
-            onDismissRequest = onDismissCdtBackupResult,
-            title = { Text("CDT 分区已备份") },
+            onDismissRequest = onDismissCdtWriteFailurePrompt,
+            title = { Text("无法直接写入 CDT 分区") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("当前 CDT 完整镜像已保存到所选位置。")
+                    Text(prompt.reason)
+                    Text("当前 CDT 分区未改动，应用已为你保留原厂备份。")
+                    Text("你可以先下载已构建好的 CDT 镜像，再通过其它渠道刷入 cdt 分区并重启；即使自行刷入，后续仍可通过本应用还原原厂分区。")
+                }
+            },
+            confirmButton = {
+                Button(onClick = {
+                    onDismissCdtWriteFailurePrompt()
+                    onExportBuiltCdt()
+                }) { Text("下载已构建 CDT") }
+            },
+            dismissButton = {
+                TextButton(onClick = onDismissCdtWriteFailurePrompt) { Text("关闭") }
+            },
+        )
+    }
+
+    state.cdtBackupResult?.let { result ->
+        val built = result.kind == CdtImageExportKind.BUILT_ENABLED
+        AlertDialog(
+            onDismissRequest = onDismissCdtBackupResult,
+            title = { Text(if (built) "已构建 CDT 已保存" else "CDT 分区已备份") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        if (built) {
+                            "含 Key 7 = 1 的完整 CDT 镜像已保存到所选位置。应用已保留原厂备份，请通过其它渠道将该镜像刷入 cdt 分区并重启生效；后续仍可通过本应用还原。"
+                        } else {
+                            "当前 CDT 完整镜像已保存到所选位置。"
+                        },
+                    )
                     result.displayName?.let { Text(it, fontWeight = FontWeight.Bold) }
                     Text("SHA-256:\n${result.sha256}", style = MaterialTheme.typography.labelSmall)
                 }
@@ -377,11 +418,21 @@ private fun TunerApp(
                                 color = TunerThemeTokens.extended.danger,
                                 style = MaterialTheme.typography.bodySmall,
                             )
-                            if (state.cdtFailureFeedback) {
-                                TextButton(
-                                    onClick = onExportCdtFailureLog,
-                                    enabled = state.operation == null,
-                                ) { Text("导出完整刷入日志") }
+                            if (state.cdtBuiltExportBootId != null || state.cdtFailureFeedback) {
+                                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    if (state.cdtBuiltExportBootId != null) {
+                                        TextButton(
+                                            onClick = onExportBuiltCdt,
+                                            enabled = state.operation == null,
+                                        ) { Text("下载已构建 CDT") }
+                                    }
+                                    if (state.cdtFailureFeedback) {
+                                        TextButton(
+                                            onClick = onExportCdtFailureLog,
+                                            enabled = state.operation == null,
+                                        ) { Text("导出完整刷入日志") }
+                                    }
+                                }
                             }
                         }
                     }
@@ -545,6 +596,7 @@ private fun TunerPreview() {
             onRefresh = {}, onCheckCompatibility = {}, onExportDiagnostics = {}, onDismissDiagnosticsResult = {},
             onExportCdtFailureLog = {}, onDismissCdtLogExportResult = {},
             onBackupCdt = {}, onDismissCdtBackupResult = {},
+            onExportBuiltCdt = {}, onDismissCdtWriteFailurePrompt = {},
             onEnableCdt = {}, onRestoreCdt = {}, onRestoreCdtFromFile = {}, onRestoreFallbackClean = {},
             onDismissRestoreNoBackup = {}, onRebootNow = {}, onDismissReboot = {},
             onPreset = {}, onCore = {}, onThreads = {}, onDuration = {},

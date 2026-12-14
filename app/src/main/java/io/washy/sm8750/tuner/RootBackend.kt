@@ -75,6 +75,12 @@ internal data class CdtPartition(
         get() = standalone && disk == "empty" && layoutCanEnable && state == PlanState.STOCK_UNMODIFIED
 }
 
+internal data class CdtWriteFailureGuidance(
+    val reason: String,
+    val canExportBuiltCdt: Boolean,
+    val bootId: String?,
+)
+
 internal data class CdtOperationResult(
     val outcome: CdtOutcome,
     val partitionChanged: Boolean,
@@ -82,7 +88,41 @@ internal data class CdtOperationResult(
     val plan: DevicePlan?,
     val message: String?,
     val logSaved: Boolean,
+    val writeFailure: CdtWriteFailureGuidance? = null,
 )
+
+private val WriteErrnoPattern = Regex("""\berrno=(\d+)\b""")
+
+internal fun analyzeCdtWriteFailure(
+    action: String,
+    outcome: CdtOutcome,
+    output: String,
+    partition: CdtPartition?,
+): CdtWriteFailureGuidance? {
+    if (action != "cdt_enable" && action != "cdt_restore") return null
+    if (outcome != CdtOutcome.UNCHANGED && outcome != CdtOutcome.ROLLED_BACK) return null
+    val lines = output.lineSequence().toList()
+    if (lines.none { it == "CDT_STEP=write_target" }) return null
+
+    val errno = lines.firstOrNull { it.startsWith("CDT_STEP=target_write_error ") }
+        ?.let { WriteErrnoPattern.find(it)?.groupValues?.get(1)?.toIntOrNull() }
+    val activeLsm = lines.firstOrNull { it.startsWith("CDT_ACTIVE_LSM=") }
+        ?.substringAfter('=')
+        ?.split(',')
+        ?.map(String::trim)
+        .orEmpty()
+    val hasBasebandGuard = activeLsm.any { it.equals("baseband_guard", ignoreCase = true) }
+    val blockdevReadOnly = lines.any { it == "CDT_BLOCKDEV_RO=1" }
+    val reason = when {
+        hasBasebandGuard -> "当前内核启用了 baseband_guard 分区写保护，阻止了直接写入 CDT 分区。"
+        errno == 1 -> "内核拒绝写入 CDT 分区（Operation not permitted），通常是由内核分区写保护（如 baseband_guard）拦截导致的。"
+        errno == 30 || blockdevReadOnly -> "CDT 分区当前处于只读状态，无法在系统内直接写入。"
+        errno == 13 -> "写入 CDT 分区被系统权限策略拒绝（Permission denied）。"
+        else -> "无法在当前系统内直接写入 CDT 分区。"
+    }
+    val canExportBuiltCdt = action == "cdt_enable" && partition?.state == PlanState.STOCK_UNMODIFIED
+    return CdtWriteFailureGuidance(reason, canExportBuiltCdt, partition?.bootId)
+}
 
 private class CdtCommandTrace(val output: String, val exitCode: Int?, val failure: Exception?) {
     fun field(name: String, delimiter: String = "="): String? =
@@ -365,17 +405,22 @@ internal class RootBackend(private val context: Context) {
             parsePlan(report.output)
         }
         val reportMissing = plan == null && partition?.standalone != true
-        val message = when (outcome) {
-            CdtOutcome.VERIFIED -> if (reportMissing) "CDT 校验通过，电压计划读取失败，可稍后刷新。" else null
-            CdtOutcome.UNCHANGED -> "CDT 未改动。\n${operationFailure?.message ?: "写入未开始。"}"
-            CdtOutcome.ROLLED_BACK -> "操作失败，已恢复并校验操作前的 CDT。"
-            CdtOutcome.UNKNOWN -> "无法确认 CDT 操作结果。请先刷新并检查恢复结果，再重启。"
+        val writeFailure = analyzeCdtWriteFailure(args.firstOrNull().orEmpty(), outcome, operation.output, partition)
+        val message = when {
+            writeFailure != null && writeFailure.canExportBuiltCdt ->
+                "${writeFailure.reason}\n原厂 CDT 分区未改动，应用已保留原厂备份。可下载已构建的 CDT 镜像，通过其它渠道刷入 cdt 分区。"
+            writeFailure != null ->
+                "${writeFailure.reason}\n操作前的 CDT 分区未改动，请在允许写入 CDT 分区的环境中重试。"
+            outcome == CdtOutcome.VERIFIED -> if (reportMissing) "CDT 校验通过，电压计划读取失败，可稍后刷新。" else null
+            outcome == CdtOutcome.UNCHANGED -> "CDT 未改动。\n${operationFailure?.message ?: "写入未开始。"}"
+            outcome == CdtOutcome.ROLLED_BACK -> "操作失败，已恢复并校验操作前的 CDT。"
+            else -> "无法确认 CDT 操作结果。请先刷新并检查恢复结果，再重启。"
         }
         log.appendLine("FINAL_CDT_RESULT=$outcome")
         log.appendLine("END_UTC=${Instant.now()}")
         val logSaved = (outcome != CdtOutcome.VERIFIED || operationFailure != null || reportMissing) &&
             saveCdtFailureLog(log.toString())
-        CdtOperationResult(outcome, partitionChanged, partition, plan, message, logSaved)
+        CdtOperationResult(outcome, partitionChanged, partition, plan, message, logSaved, writeFailure)
     }
 
     private suspend fun traceCommand(args: List<String>, log: StringBuilder): CdtCommandTrace {
@@ -436,11 +481,22 @@ internal class RootBackend(private val context: Context) {
         command(listOf("reboot", bootId))
     }
 
-    suspend fun backupCdt(destination: Uri): CdtBackupResult = withContext(Dispatchers.IO) {
-        val output = command(listOf("cdt_backup"))
+    suspend fun backupCdt(destination: Uri): CdtBackupResult =
+        exportCdtImage(listOf("cdt_backup"), destination, CdtImageExportKind.BACKUP, "无法打开 CDT 备份文件")
+
+    suspend fun exportBuiltCdt(bootId: String, destination: Uri): CdtBackupResult =
+        exportCdtImage(listOf("cdt_export_enabled", bootId), destination, CdtImageExportKind.BUILT_ENABLED, "无法打开 CDT 镜像文件")
+
+    private suspend fun exportCdtImage(
+        args: List<String>,
+        destination: Uri,
+        kind: CdtImageExportKind,
+        openError: String,
+    ): CdtBackupResult = withContext(Dispatchers.IO) {
+        val output = command(args)
         val sha256 = output.lineSequence().singleOrNull { it.startsWith("CDT_SHA256 ") }
             ?.removePrefix("CDT_SHA256 ")
-            ?: error("未返回备份校验哈希")
+            ?: error("未返回镜像校验哈希")
         val encoded = output.substringAfter("CDT_IMAGE_BEGIN\n", "").substringBefore("\nCDT_IMAGE_END", "")
         check(encoded.isNotBlank()) { "未返回完整 CDT 镜像" }
         val image = Base64.decode(encoded, Base64.DEFAULT)
@@ -448,14 +504,14 @@ internal class RootBackend(private val context: Context) {
         check(actualSha256 == sha256) { "CDT 镜像校验失败" }
 
         val resolver = context.contentResolver
-        val stream = resolver.openOutputStream(destination, "wt") ?: error("无法打开 CDT 备份文件")
+        val stream = resolver.openOutputStream(destination, "wt") ?: error(openError)
         stream.use { it.write(image) }
         val displayName = runCatching {
             resolver.query(destination, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use {
                 if (it.moveToFirst()) it.getString(0) else null
             }
         }.getOrNull()
-        CdtBackupResult(displayName, sha256)
+        CdtBackupResult(displayName, sha256, kind)
     }
 
     suspend fun runLoad(
@@ -524,7 +580,10 @@ internal class RootBackend(private val context: Context) {
     private fun shellQuote(value: String) = "'" + value.replace("'", "'\\''") + "'"
 }
 
+internal enum class CdtImageExportKind { BACKUP, BUILT_ENABLED }
+
 internal data class CdtBackupResult(
     val displayName: String?,
     val sha256: String,
+    val kind: CdtImageExportKind = CdtImageExportKind.BACKUP,
 )

@@ -44,15 +44,20 @@ int __system_property_get(const char *name, char *value) {
 }
 
 int main(int argc, char **argv) {
-    if (argc != 9 && argc != 10) return cdt_tool_main(argc, argv);
-    int inspect = strcmp(argv[1], "status-for-platform") == 0;
-    if (!inspect && strcmp(argv[1], "enable-for-platform") != 0) return cdt_tool_main(argc, argv);
+    int build = argc >= 2 && strcmp(argv[1], "build-for-platform") == 0;
+    int inspect = argc >= 2 && strcmp(argv[1], "status-for-platform") == 0;
+    int enable = argc >= 2 && strcmp(argv[1], "enable-for-platform") == 0;
+    int expected_base = build ? 10 : 9;
+    if ((!build && !inspect && !enable) || (argc != expected_base && argc != expected_base + 1)) {
+        return cdt_tool_main(argc, argv);
+    }
 
+    int field_start = build ? 5 : 4;
     uint8_t fields[5];
     for (size_t i = 0; i < sizeof(fields); ++i) {
         char *end;
-        unsigned long value = strtoul(argv[4 + i], &end, 10);
-        if (end == argv[4 + i] || *end != '\0' || value > UINT8_MAX) return 2;
+        unsigned long value = strtoul(argv[field_start + (int)i], &end, 10);
+        if (end == argv[field_start + (int)i] || *end != '\0' || value > UINT8_MAX) return 2;
         fields[i] = (uint8_t)value;
     }
     const platform_hint_t hint = {
@@ -62,8 +67,9 @@ int main(int argc, char **argv) {
         .major = fields[2],
         .minor = fields[3],
         .subtype = fields[4],
-        .requires_template = argc == 10 && strcmp(argv[9], "--require-template") == 0,
+        .requires_template = argc == expected_base + 1 && strcmp(argv[expected_base], "--require-template") == 0,
     };
+    if (build) return cmd_build_with_hint(argv[2], argv[3], argv[4], &hint);
     return inspect ? cmd_status_with_hint(argv[2], argv[3], &hint)
                    : cmd_enable_with_hint(argv[2], argv[3], &hint);
 }

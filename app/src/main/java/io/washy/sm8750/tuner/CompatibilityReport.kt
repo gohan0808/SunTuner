@@ -30,4 +30,7 @@ internal class CompatibilityReport(
     val readOnlyFlags = listOf("CDT_BLOCKDEV_RO", "CDT_SYSFS_RO", "CDT_PARENT_SYSFS_RO").mapNotNull(rootValues::get)
     val scmiBus = rootValues["SCMI_BUS"]
     val selinuxMode = rootValues["SELINUX_MODE"]
+    val basebandGuardActive = rootValues["ACTIVE_LSM"]
+        ?.split(',')
+        ?.any { it.trim().equals("baseband_guard", ignoreCase = true) } == true
 }

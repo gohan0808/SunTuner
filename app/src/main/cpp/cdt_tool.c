@@ -1193,11 +1193,23 @@ static int cmd_status_with_hint(const char *dev_path, const char *backup_path, c
     return 0;
 }
 
-static int cmd_enable_with_hint(
+static int prepare_enabled_cdt(
     const char *dev_path,
     const char *backup_path,
-    const platform_hint_t *override_hint
+    const platform_hint_t *override_hint,
+    int allow_already_enabled,
+    uint8_t **out_orig,
+    uint8_t **out_new,
+    size_t *out_len,
+    const char **out_original,
+    int *out_already_enabled
 ) {
+    *out_orig = NULL;
+    *out_new = NULL;
+    *out_len = 0;
+    *out_original = NULL;
+    *out_already_enabled = 0;
+
     if (recover_transaction(dev_path, backup_path) != 0) return 5;
     uint8_t *buf = NULL;
     size_t len = 0;
@@ -1225,10 +1237,16 @@ static int cmd_enable_with_hint(
         return 3;
     }
     if (parsed.state == DISK_SLT_ENABLED && parsed.key7_val == 1) {
-        print_disk_status(buf, len, original);
+        if (allow_already_enabled) {
+            print_disk_status(buf, len, original);
+            free(buf);
+            printf("CDT_ACTION=already_enabled\n");
+            *out_already_enabled = 1;
+            return 0;
+        }
         free(buf);
-        printf("CDT_ACTION=already_enabled\n");
-        return 0;
+        fprintf(stderr, "CDT_ERR=already_enabled\n");
+        return 4;
     }
 
     platform_hint_t detected;
@@ -1261,7 +1279,7 @@ static int cmd_enable_with_hint(
     }
     /* Save the original only after the candidate builds successfully. */
     if (strcmp(original, "missing") == 0 && parsed.state != DISK_SLT_ENABLED) {
-        if (save_backup_atomic(backup_path, buf, len) != 0) {
+        if (save_backup_atomic(backup_path, buf, len) != 0 || sync_parent(backup_path) != 0) {
             free(new_img);
             free(buf);
             fprintf(stderr, "cdt_tool: failed to save original CDT backup %s: %s\n",
@@ -1270,6 +1288,29 @@ static int cmd_enable_with_hint(
         }
         original = "match";
     }
+    *out_orig = buf;
+    *out_new = new_img;
+    *out_len = len;
+    *out_original = original;
+    return 0;
+}
+
+static int cmd_enable_with_hint(
+    const char *dev_path,
+    const char *backup_path,
+    const platform_hint_t *override_hint
+) {
+    uint8_t *buf = NULL;
+    uint8_t *new_img = NULL;
+    size_t len = 0;
+    const char *original = NULL;
+    int already_enabled = 0;
+    int prep_rc = prepare_enabled_cdt(
+        dev_path, backup_path, override_hint, 1,
+        &buf, &new_img, &len, &original, &already_enabled
+    );
+    if (prep_rc != 0 || already_enabled) return prep_rc;
+
     int rc = replace_cdt(dev_path, backup_path, buf, new_img, len);
     int saved = errno;
     free(buf);
@@ -1281,6 +1322,35 @@ static int cmd_enable_with_hint(
     print_disk_status(new_img, len, strcmp(original, "match") == 0 ? "enabled_match" : original);
     free(new_img);
     printf("CDT_ACTION=enabled_verified\n");
+    return 0;
+}
+
+static int cmd_build_with_hint(
+    const char *dev_path,
+    const char *backup_path,
+    const char *out_path,
+    const platform_hint_t *override_hint
+) {
+    uint8_t *buf = NULL;
+    uint8_t *new_img = NULL;
+    size_t len = 0;
+    const char *original = NULL;
+    int already_enabled = 0;
+    int prep_rc = prepare_enabled_cdt(
+        dev_path, backup_path, override_hint, 0,
+        &buf, &new_img, &len, &original, &already_enabled
+    );
+    if (prep_rc != 0) return prep_rc;
+
+    int rc = save_backup_atomic(out_path, new_img, len);
+    int saved = errno;
+    free(buf);
+    free(new_img);
+    if (rc != 0) {
+        fprintf(stderr, "cdt_tool: write %s failed: %s\n", out_path, strerror(saved));
+        return 5;
+    }
+    printf("CDT_ACTION=built_verified\n");
     return 0;
 }
 
@@ -1588,6 +1658,9 @@ int main(int argc, char **argv) {
     if (argc == 4 && strcmp(argv[1], "recover") == 0) {
         return recover_transaction(argv[2], argv[3]) != 0;
     }
+    if (argc == 5 && strcmp(argv[1], "build") == 0) {
+        return cmd_build_with_hint(argv[2], argv[3], argv[4], NULL);
+    }
     if (argc == 4 && strcmp(argv[1], "enable") == 0) {
         int rc = cmd_enable_with_hint(argv[2], argv[3], NULL);
         printf("CDT_RESULT=%s\n", rc == 0 ? "verified" : operation_result);
@@ -1600,6 +1673,6 @@ int main(int argc, char **argv) {
         printf("CDT_RESULT=%s\n", rc == 0 ? "verified" : operation_result);
         return rc;
     }
-    fprintf(stderr, "Usage: cdt_tool status <dev> [backup] | backup <dev> <image> | recover <dev> <backup> | enable <dev> <backup> | restore <dev> <backup> [--fallback-clean|--from-file <image>] | selftest\n");
+    fprintf(stderr, "Usage: cdt_tool status <dev> [backup] | backup <dev> <image> | recover <dev> <backup> | build <dev> <backup> <image> | enable <dev> <backup> | restore <dev> <backup> [--fallback-clean|--from-file <image>] | selftest\n");
     return 2;
 }

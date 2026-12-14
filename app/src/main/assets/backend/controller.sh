@@ -289,7 +289,7 @@ read_frequencies() {
 check_firmware() {
     [ "$(id -u)" = 0 ] || die "需要 Root 权限"
     case "$action" in
-        cdt_backup|cdt_status|cdt_recover|cdt_restore) return 0 ;;
+        cdt_backup|cdt_status|cdt_recover|cdt_restore|cdt_export_enabled) return 0 ;;
         cdt_enable) if is_sm8845; then return 0; fi ;;
     esac
     if ! uses_sysfs_frequencies; then
@@ -578,6 +578,7 @@ cdt_error() {
             CDT_ERR=backup_mismatch) printf 'ERROR 当前 CDT 与原厂备份不一致，请先还原分区。\n' >&2 ;;
             CDT_ERR=backup_invalid) printf 'ERROR 原厂 CDT 备份无效，已停止写入。\n' >&2 ;;
             CDT_ERR=layout_unconfirmed:*) printf 'ERROR 无法确认原厂 CDT 布局，请导出兼容性检测结果。\n' >&2 ;;
+            CDT_ERR=already_enabled) printf 'ERROR 当前 CDT 分区已启用 Key 7，无需重复构建。\n' >&2 ;;
             CDT_ERR=legacy_v6_restore_required) printf 'ERROR 当前 CDT 来自旧版错位布局，请先还原原厂备份。\n' >&2 ;;
             CDT_ERR=restore_image_size) printf 'ERROR CDT 镜像无法读取，或与分区大小不一致。\n' >&2 ;;
             CDT_ERR=restore_image_invalid) printf 'ERROR CDT 镜像损坏或不是原厂格式。\n' >&2 ;;
@@ -603,6 +604,7 @@ recover_cdt_if_pending() {
 }
 
 run_cdt_operation() {
+    local lsm ro
     verb=$1
     device=$2
     shift 2
@@ -611,6 +613,12 @@ run_cdt_operation() {
     cdt_tool "$verb" "$device" "$persistent/cdt-orig.bin" "$@" >"$work/cdt.out" 2>"$work/cdt.err" || native_rc=$?
     cat "$work/cdt.out"
     if [ "$native_rc" -ne 0 ]; then
+        if grep -q '^CDT_STEP=write_target$' "$work/cdt.err"; then
+            lsm=$(cat /sys/kernel/security/lsm 2>/dev/null || true)
+            [ -z "$lsm" ] || printf 'CDT_ACTIVE_LSM=%s\n' "$lsm" >&2
+            ro=$(blockdev --getro "$device" 2>/dev/null || true)
+            case "$ro" in 0|1) printf 'CDT_BLOCKDEV_RO=%s\n' "$ro" >&2 ;; esac
+        fi
         if grep -Eq '^CDT_RESULT=(unchanged|rolled_back)$' "$work/cdt.out"; then
             if [ "${restore_marker_added:-0}" = 1 ]; then
                 rm -f -- "$persistent/cdt-restore.boot" || true
@@ -1128,7 +1136,7 @@ trap '' PIPE
 restore_governors || die "无法恢复上次烤机前的调速器"
 restore_frequency_lock || die "无法清理上次烤机的临时频率上限"
 case "$action" in
-    read|cdt_enable|reboot) recover_cdt_if_pending ;;
+    read|cdt_enable|cdt_export_enabled|reboot) recover_cdt_if_pending ;;
 esac
 
 case "$action" in
@@ -1185,6 +1193,24 @@ case "$action" in
         prepare_cdt_tool
         load_scmi_module
         report ;;
+    cdt_export_enabled)
+        [ "$#" = 1 ] && [ "$1" = "$boot" ] || die "启动 ID 已改变，请刷新"
+        prepare_cdt_tool
+        inspect_state
+        [ "$state" != CDT_RECOVERY_REQUIRED ] || die "当前 CDT 与原厂备份不一致，请先还原分区"
+        if is_sm8845; then
+            [ "$state" = STOCK_UNMODIFIED ] && [ "$cdt_empty_can_enable" = 1 ] ||
+                die "仅支持已确认原厂模板的全零 CDT"
+        elif is_sm8850; then
+            sm8850_cdt_ready || die "当前 CDT 布局或启动状态不满足安全写入条件"
+        fi
+        cdt_tool build "$cdt_dev" "$persistent/cdt-orig.bin" "$work/cdt-enabled.bin" >"$work/cdt.out" 2>"$work/cdt.err" ||
+            cdt_error "$work/cdt.err" "构建 CDT 镜像失败"
+        digest=$(sha256sum "$work/cdt-enabled.bin") || die "计算镜像校验值失败"
+        printf 'CDT_SHA256 %s\n' "${digest%% *}"
+        printf 'CDT_IMAGE_BEGIN\n'
+        base64 "$work/cdt-enabled.bin" || die "读取已构建 CDT 镜像失败"
+        printf '\nCDT_IMAGE_END\n' ;;
     cdt_enable)
         [ "$#" = 1 ] && [ "$1" = "$boot" ] || die "启动 ID 已改变，请刷新"
         cdt_stage prepare_backend

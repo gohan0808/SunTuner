@@ -97,6 +97,7 @@ class CdtKey7Tests(unittest.TestCase):
         root = Path(directory.name)
         self.dev = root / "cdt.img"
         self.backup = root / "cdt-orig.bin"
+        self.built = root / "cdt-built.img"
         self.imported = root / "original.img"
         self.firmware = root / "xbl_config.img"
         self.platform_env = {}
@@ -122,6 +123,12 @@ class CdtKey7Tests(unittest.TestCase):
         args = ("--require-template",) if require_template else ()
         return self.call(
             "enable-for-platform", self.dev, self.backup, *map(str, identity[:5]), *args, success=success,
+        )
+
+    def build(self, identity=V6_MTP, *, success=True, require_template=False):
+        args = ("--require-template",) if require_template else ()
+        return self.call(
+            "build-for-platform", self.dev, self.backup, self.built, *map(str, identity[:5]), *args, success=success,
         )
 
     def restore(self, *options, success=True):
@@ -472,6 +479,36 @@ class CdtKey7Tests(unittest.TestCase):
         self.assertIn("CDT_RECOVERY=previous_verified", self.call("recover", self.dev, self.backup))
         self.assertEqual(self.dev.read_bytes(), EMPTY)
         self.assertFalse(journal.exists())
+
+    def test_build_exports_identical_image_on_readonly_partition_and_restores_after_external_flash(self):
+        self.dev.chmod(0o444)
+        self.addCleanup(lambda: self.dev.chmod(0o600))
+        output = self.build(V5_MTP)
+        self.assertIn("CDT_ACTION=built_verified", output)
+        self.assertEqual(self.dev.read_bytes(), EMPTY)
+        self.assertEqual(self.backup.read_bytes(), EMPTY)
+        built = self.built.read_bytes()
+        self.assertEqual(built, cdt_image(bytes.fromhex("05 08 01 00 00 00 01 07 01")))
+        self.assertEqual(
+            hashlib.sha256(built).hexdigest(),
+            "d813b4a15df1207f0488bb7814e169b759fd1d9144b2860ed25d4ef56b5cbfb5",
+        )
+        # Simulate user flashing the exported image externally, then restoring inside the app.
+        self.dev.chmod(0o600)
+        self.dev.write_bytes(built)
+        self.assert_enabled(built, "v4_v5_7")
+        self.restore()
+        self.assertEqual(self.dev.read_bytes(), EMPTY)
+
+    def test_build_rejects_already_enabled_and_unconfirmed_layout(self):
+        self.write_firmware(platform_dtb(V6_MTP))
+        self.assertIn("CDT_ERR=layout_unconfirmed:no_match", self.build(V6_QRD, success=False))
+        self.assertFalse(self.built.exists())
+        self.assertFalse(self.backup.exists())
+
+        self.enable(V6_MTP)
+        self.assertIn("CDT_ERR=already_enabled", self.build(V6_MTP, success=False))
+        self.assertFalse(self.built.exists())
 
 
 if __name__ == "__main__":

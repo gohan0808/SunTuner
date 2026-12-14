@@ -16,7 +16,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 internal enum class Operation {
-    READING, EXPORTING_DIAGNOSTICS, WRITING_CDT, BACKUP_CDT, REBOOTING, LOADING,
+    READING, EXPORTING_DIAGNOSTICS, WRITING_CDT, BACKUP_CDT, EXPORTING_CDT, REBOOTING, LOADING,
 }
 
 internal enum class RebootPrompt { ENABLED_CDT, RESTORED_CDT }
@@ -45,6 +45,8 @@ internal data class ScreenState(
     val cdtFailureFeedback: Boolean = false,
     val hasCdtFailureLog: Boolean = false,
     val cdtLogExportComplete: Boolean = false,
+    val cdtWriteFailurePrompt: CdtWriteFailureGuidance? = null,
+    val cdtBuiltExportBootId: String? = null,
     val compatibilityReport: CompatibilityReport? = null,
     val diagnosticMissingFiles: Int? = null,
     val cdtBackupResult: CdtBackupResult? = null,
@@ -307,6 +309,16 @@ internal class TunerViewModel(app: Application) : AndroidViewModel(app) {
 
     fun dismissCdtBackupResult() = _state.update { it.copy(cdtBackupResult = null) }
 
+    fun dismissCdtWriteFailurePrompt() = _state.update { it.copy(cdtWriteFailurePrompt = null) }
+
+    fun exportBuiltCdt(destination: Uri) {
+        val bootId = _state.value.cdtBuiltExportBootId ?: _state.value.cdtEnableBootId ?: return
+        launchOperation(Operation.EXPORTING_CDT, "正在构建并保存 CDT 镜像…") {
+            val result = backend.exportBuiltCdt(bootId, destination)
+            _state.update { it.copy(cdtBackupResult = result, cdtWriteFailurePrompt = null) }
+        }
+    }
+
     fun enableCdt() {
         val bootId = _state.value.cdtEnableBootId ?: return
         launchOperation(Operation.WRITING_CDT, "正在备份原厂 CDT 并写入 Key 7 = 1…") {
@@ -335,6 +347,7 @@ internal class TunerViewModel(app: Application) : AndroidViewModel(app) {
 
     private fun applyCdtResult(result: CdtOperationResult, success: RebootPrompt) {
         result.plan?.let(::updatePlan)
+        val exportableFailure = result.writeFailure?.takeIf { it.canExportBuiltCdt && it.bootId != null }
         _state.update {
             it.copy(
                 plan = result.plan,
@@ -342,6 +355,8 @@ internal class TunerViewModel(app: Application) : AndroidViewModel(app) {
                 cdtUncertain = result.outcome == CdtOutcome.UNKNOWN,
                 error = result.message,
                 cdtFailureFeedback = result.message != null && result.logSaved,
+                cdtWriteFailurePrompt = exportableFailure,
+                cdtBuiltExportBootId = exportableFailure?.bootId,
                 hasCdtFailureLog = backend.hasCdtFailureLog,
                 rebootPrompt = success.takeIf {
                     result.outcome == CdtOutcome.VERIFIED && result.partitionChanged &&
@@ -497,6 +512,10 @@ internal class TunerViewModel(app: Application) : AndroidViewModel(app) {
                 loadPhaseElapsedSec = 0,
                 error = null,
                 cdtFailureFeedback = false,
+                cdtWriteFailurePrompt = null,
+                cdtBuiltExportBootId = if (operation == Operation.READING || operation == Operation.WRITING_CDT) {
+                    null
+                } else it.cdtBuiltExportBootId,
                 hasCdtFailureLog = backend.hasCdtFailureLog,
                 rebootPrompt = if (operation == Operation.WRITING_CDT) null else it.rebootPrompt,
             )

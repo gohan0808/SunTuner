@@ -146,6 +146,10 @@ internal fun CompatibilityScreen(
                                 "0" in report.readOnlyFlags -> "未发现只读标记" to Tone.NEUTRAL
                                 else -> "无法读取" to Tone.WARNING
                             })
+                            if (report.basebandGuardActive) {
+                                HorizontalDivider()
+                                CompatibilityRow("内核写保护", "检测到 baseband_guard" to Tone.WARNING)
+                            }
                             HorizontalDivider()
                             CompatibilityRow("SCMI 接口", when (report.scmiBus) {
                                 "present" -> "已发现" to Tone.INFO
