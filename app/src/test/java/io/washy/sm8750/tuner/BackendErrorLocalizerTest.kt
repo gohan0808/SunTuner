@@ -17,7 +17,7 @@ class BackendErrorLocalizerTest {
         assertNotNull(mismatch)
         assertEquals(R.string.backend_err_cdt_backup_mismatch, mismatch!!.resId)
 
-        val noBackup = matchBackendError("未找到原始 CDT 备份，若需移除 Key 7 恢复出厂请二次确认")
+        val noBackup = matchBackendError("未找到原始 CDT 备份，若需移除降压配置恢复出厂请二次确认")
         assertNotNull(noBackup)
         assertEquals(R.string.backend_err_cdt_no_backup, noBackup!!.resId)
 
@@ -28,6 +28,14 @@ class BackendErrorLocalizerTest {
         val vendorBusy = matchBackendError("厂商进程正在使用日志，请稍后重试")
         assertNotNull(vendorBusy)
         assertEquals(R.string.backend_err_vendor_log_busy, vendorBusy!!.resId)
+
+        val qfpromMissing = matchBackendError("未找到可读的 QFPROM 熔丝节点")
+        assertNotNull(qfpromMissing)
+        assertEquals(R.string.backend_err_qfprom_not_found, qfpromMissing!!.resId)
+
+        val cprMissing = matchBackendError("当前 XBL 分区未找到匹配的 CPR 电压表结构")
+        assertNotNull(cprMissing)
+        assertEquals(R.string.backend_err_cpr_table_not_found, cprMissing!!.resId)
     }
 
     @Test
@@ -66,6 +74,21 @@ class BackendErrorLocalizerTest {
         assertNotNull(deleteRefused)
         assertEquals(R.string.backend_err_delete_refused, deleteRefused!!.resId)
         assertEquals(listOf("console-ramoops-0"), deleteRefused.args)
+
+        val xblMissing = matchBackendError("未找到 xbl_b 分区")
+        assertNotNull(xblMissing)
+        assertEquals(R.string.backend_err_xbl_partition_not_found, xblMissing!!.resId)
+        assertEquals(listOf("xbl_b"), xblMissing.args)
+
+        val qfRead = matchBackendError("无法读取 QFPROM 熔丝 (/sys/bus/nvmem/devices)")
+        assertNotNull(qfRead)
+        assertEquals(R.string.backend_err_qfprom_read_failed, qfRead!!.resId)
+        assertEquals(listOf("/sys/bus/nvmem/devices"), qfRead.args)
+
+        val xblRead = matchBackendError("无法读取 XBL 分区 (/dev/block/by-name/xbl_b)")
+        assertNotNull(xblRead)
+        assertEquals(R.string.backend_err_xbl_read_failed, xblRead!!.resId)
+        assertEquals(listOf("/dev/block/by-name/xbl_b"), xblRead.args)
     }
 
     @Test

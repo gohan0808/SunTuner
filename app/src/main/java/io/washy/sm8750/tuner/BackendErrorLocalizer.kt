@@ -28,6 +28,7 @@ private val ExactBackendErrors = mapOf(
     "当前 CDT 与原厂备份不一致，请先还原分区。" to R.string.backend_err_cdt_backup_mismatch,
     "原厂 CDT 备份无效，已停止写入。" to R.string.backend_err_cdt_backup_invalid,
     "无法确认原厂 CDT 布局，请导出兼容性检测结果。" to R.string.backend_err_cdt_layout_unconfirmed,
+    "当前 CDT 分区已开启降压，无需重复构建。" to R.string.backend_err_cdt_already_enabled,
     "当前 CDT 分区已启用 Key 7，无需重复构建。" to R.string.backend_err_cdt_already_enabled,
     "当前 CDT 来自旧版错位布局，请先还原原厂备份。" to R.string.backend_err_cdt_legacy_v6,
     "CDT 镜像无法读取，或与分区大小不一致。" to R.string.backend_err_cdt_restore_size,
@@ -43,6 +44,7 @@ private val ExactBackendErrors = mapOf(
     "CDT 恢复记录尚未处理，请刷新" to R.string.backend_err_cdt_pending_recovery,
     "仅支持已确认原厂模板的全零 CDT" to R.string.backend_err_cdt_empty_only,
     "当前 CDT 布局或启动状态不满足安全写入条件" to R.string.backend_err_cdt_unsafe_state,
+    "未找到原始 CDT 备份，若需移除降压配置恢复出厂请二次确认" to R.string.backend_err_cdt_no_backup,
     "未找到原始 CDT 备份，若需移除 Key 7 恢复出厂请二次确认" to R.string.backend_err_cdt_no_backup,
     "SCMI 电压计划校验失败" to R.string.backend_err_scmi_plan_invalid,
     "系统频点与 SCMI 计划不匹配" to R.string.backend_err_scmi_freq_mismatch,
@@ -57,6 +59,12 @@ private val ExactBackendErrors = mapOf(
     "厂商进程正在使用日志，请稍后重试" to R.string.backend_err_vendor_log_busy,
     "厂商日志正在更新，请刷新后重试" to R.string.backend_err_vendor_log_updating,
     "系统拒绝更新厂商日志" to R.string.backend_err_vendor_log_refused,
+    "电源轨参数无效" to R.string.backend_err_cpr_args_invalid,
+    "缺少电源轨解析组件" to R.string.backend_err_cpr_tool_missing,
+    "未找到可读的 QFPROM 熔丝节点" to R.string.backend_err_qfprom_not_found,
+    "未找到可读的 QFPROM12 熔丝节点" to R.string.backend_err_qfprom_not_found,
+    "当前 XBL 分区未找到匹配的 CPR 电压表结构" to R.string.backend_err_cpr_table_not_found,
+    "未计算出任何有效电源轨电压表" to R.string.backend_err_cpr_empty_result,
 )
 
 private val ModuleLoadFailedPattern = Regex("""^加载 (.+) 失败（当前内核 (.+)）$""")
@@ -69,6 +77,9 @@ private val PolicyFreqReadFailedPattern = Regex("""^无法读取 policy(\d+) 频
 private val PolicyUnsupportedFreqPattern = Regex("""^policy(\d+) 不支持 (\d+) kHz$""")
 private val PolicyLayoutMismatchPattern = Regex("""^policy(\d+) 的 CPU 簇布局与 6\+2 适配不匹配$""")
 private val DeleteRefusedPattern = Regex("""^系统拒绝删除 (.+)$""")
+private val XblPartitionMissingPattern = Regex("""^未找到 (xbl\S*) 分区$""")
+private val QfpromReadFailedPattern = Regex("""^无法读取 QFPROM 熔丝 \((.+)\)$""")
+private val XblReadFailedPattern = Regex("""^无法读取 XBL 分区 \((.+)\)$""")
 
 internal fun matchBackendError(line: String): LocalizedBackendError? {
     val trimmed = line.trim()
@@ -102,6 +113,15 @@ internal fun matchBackendError(line: String): LocalizedBackendError? {
     }
     DeleteRefusedPattern.matchEntire(trimmed)?.let { m ->
         return LocalizedBackendError(R.string.backend_err_delete_refused, listOf(m.groupValues[1]))
+    }
+    XblPartitionMissingPattern.matchEntire(trimmed)?.let { m ->
+        return LocalizedBackendError(R.string.backend_err_xbl_partition_not_found, listOf(m.groupValues[1]))
+    }
+    QfpromReadFailedPattern.matchEntire(trimmed)?.let { m ->
+        return LocalizedBackendError(R.string.backend_err_qfprom_read_failed, listOf(m.groupValues[1]))
+    }
+    XblReadFailedPattern.matchEntire(trimmed)?.let { m ->
+        return LocalizedBackendError(R.string.backend_err_xbl_read_failed, listOf(m.groupValues[1]))
     }
     return null
 }

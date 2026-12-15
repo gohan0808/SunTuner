@@ -510,6 +510,91 @@ class CdtKey7Tests(unittest.TestCase):
         self.assertIn("CDT_ERR=already_enabled", self.build(V6_MTP, success=False))
         self.assertFalse(self.built.exists())
 
+    def test_unrecognized_soc_mtp_cannot_enable_empty_cdt(self):
+        platform = self.dev.parent / "soc0_unknown"
+        platform.mkdir()
+        (platform / "hw_platform").write_text("MTP\n")
+        (platform / "platform_version").write_text("65536\n")
+        (platform / "platform_subtype_id").write_text("0\n")
+        self.platform_env.update(CDT_TEST_PLATFORM_ROOT=str(platform), CDT_TEST_SOC_MODEL="SM9999")
+        status = self.call("status", self.dev, self.backup)
+        fields = dict(line.split("=", 1) for line in status.splitlines() if "=" in line)
+        self.assertEqual(fields["CDT_EMPTY_CAN_ENABLE"], "0")
+        self.assertEqual(fields["CDT_LAYOUT_CAN_ENABLE"], "0")
+        self.assertIn("CDT_ERR=layout_unconfirmed:platform_unknown",
+                      self.call("enable", self.dev, self.backup, success=False))
+        self.assertEqual(self.dev.read_bytes(), EMPTY)
+
+    def test_sm8850_mtp_without_sysfs_version_cannot_fabricate_default(self):
+        platform = self.dev.parent / "soc0_sm8850_missing"
+        platform.mkdir()
+        (platform / "hw_platform").write_text("MTP\n")
+        self.platform_env.update(CDT_TEST_PLATFORM_ROOT=str(platform), CDT_TEST_SOC_MODEL="SM8850")
+        self.write_firmware(platform_dtb(V6_MTP))
+        status = self.call("status", self.dev, self.backup)
+        fields = dict(line.split("=", 1) for line in status.splitlines() if "=" in line)
+        self.assertEqual(fields["CDT_EMPTY_CAN_ENABLE"], "0")
+        self.assertEqual(fields["CDT_LAYOUT_CAN_ENABLE"], "0")
+        self.assertIn("CDT_ERR=layout_unconfirmed:platform_unknown",
+                      self.call("enable", self.dev, self.backup, success=False))
+
+    def test_torn_corrupt_write_recovers_nonempty_stock(self):
+        stock = cdt_image(V5_MTP)
+        target = cdt_image(bytes.fromhex("05 08 01 00 00 00 01 07 01"))
+        torn = bytearray(stock)
+        torn[0:4] = b"\xff\xff\xff\xff"  # corrupt shared magic bytes as on torn sector write
+        self.dev.write_bytes(bytes(torn))
+        journal = self.backup.with_suffix(".bin.transaction")
+        journal.write_bytes(stock + target)
+        self.assertIn("CDT_RECOVERY=previous_verified", self.call("recover", self.dev, self.backup))
+        self.assertEqual(self.dev.read_bytes(), stock)
+        self.assertFalse(journal.exists())
+
+    def test_unexpected_non_one_key7_is_rejected_without_overwriting(self):
+        weird = cdt_image(bytes.fromhex("05 08 01 00 00 00 01 07 02"))
+        self.dev.write_bytes(weird)
+        out = self.enable(V5_MTP, success=False)
+        self.assertIn("CDT_ERR=unexpected_key7", out)
+        self.assertEqual(self.dev.read_bytes(), weird)
+        self.assertFalse(self.backup.exists())
+
+    def test_fallback_clean_rejects_legacy_empty_v6(self):
+        legacy = cdt_image(OLD_V6_MTP)
+        self.dev.write_bytes(legacy)
+        out = self.call("restore", self.dev, self.backup, "--fallback-clean", success=False)
+        self.assertIn("CDT_ERR=legacy_v6_restore_required", out)
+        self.assertEqual(self.dev.read_bytes(), legacy)
+
+    def test_nonempty_legacy_v6_reports_legacy_restore_required(self):
+        legacy_nonempty = cdt_image(bytes.fromhex("06 08 01 00 00 00 01 07 01 60 ff"))
+        self.dev.write_bytes(legacy_nonempty)
+        out = self.enable(V6_MTP, success=False)
+        self.assertIn("CDT_ERR=legacy_v6_restore_required", out)
+
+    def test_fallback_clean_preserves_tail_oem_bytes_past_1024(self):
+        # Stock v5 with custom OEM signature past byte 1024 and Key 7 = 1 injected.
+        orig = bytearray(cdt_image(bytes.fromhex("05 08 01 00 00 00 01 07 01")))
+        orig[2048:2056] = b"OEMDATA!"
+        self.dev.write_bytes(bytes(orig))
+        out = self.call("restore", self.dev, self.backup, "--fallback-clean")
+        self.assertIn("CDT_ACTION=restored_clean_fallback", out)
+        cleaned = self.dev.read_bytes()
+        self.assertEqual(cleaned[2048:2056], b"OEMDATA!")
+        self.assertIsNone(firmware_key7(cleaned))
+
+    def test_v6_empty_backup_still_matches_after_ota_changes_oem_bytes(self):
+        # Enable on pre-OTA xbl_config (OEM bytes 00 00 11 22)
+        pre_ota = bytes.fromhex("06 08 01 00 00 00 00 11 22 00")
+        post_ota = bytes.fromhex("06 08 01 00 00 00 00 33 44 00")
+        self.write_firmware(platform_dtb(pre_ota))
+        self.enable(V6_MTP)
+        # Simulate OTA updating xbl_config OEM bytes while keeping v6_10 layout
+        self.write_firmware(platform_dtb(post_ota))
+        status = self.status(V6_MTP)
+        self.assertEqual(status["CDT_BACKUP_STATUS"], "enabled_match")
+        self.restore()
+        self.assertEqual(self.dev.read_bytes(), EMPTY)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

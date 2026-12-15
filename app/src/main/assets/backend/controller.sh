@@ -96,7 +96,7 @@ lock_frequencies() {
         else
             case "$khz" in [1-9][0-9][0-9][0-9][0-9][0-9]|[1-9][0-9][0-9][0-9][0-9][0-9][0-9]) ;; *) die "锁频值无效" ;; esac
             if ! grep -qw "$khz" "$cpu/cpufreq/policy$policy/scaling_available_frequencies"; then
-                is_sm8850 && sm8850_boost_frequencies "$policy" | grep -qx "$khz" ||
+                uses_sysfs_frequencies && sm8850_boost_frequencies "$policy" | grep -qx "$khz" ||
                     die "policy$policy 不支持 $khz kHz"
             fi
         fi
@@ -113,11 +113,11 @@ cleanup() {
     rc=$?
     trap - EXIT
     if [ -n "$pvc_pid" ]; then
-        [ -z "$work" ] || : > "$work/load.done" 2>/dev/null || true
+        [ -z "$work" ] || (: > "$work/load.done") 2>/dev/null || true
         wait "$pvc_pid" 2>/dev/null || true
         pvc_pid=
     fi
-    if [ -d "$modules/sm8750_pvc_corr_ro" ]; then
+    if [ -n "$work" ] && [ -e "$work/pvc.owned" ] && [ -d "$modules/sm8750_pvc_corr_ro" ]; then
         rmmod sm8750_pvc_corr_ro || { printf 'ERROR PVC 采样模块卸载失败\n' >&2; rc=1; }
     fi
     restore_governors || { printf 'ERROR 调速器恢复失败，刷新时会重新尝试\n' >&2; rc=1; }
@@ -182,11 +182,11 @@ kernel_page_size() {
 kernel_module_asset() {
     local name=$1 directory=sm8750 pages
     if is_sm8850; then
+        pages=$(kernel_page_size) || return 1
+        [ "$pages" = 4096 ] || return 1
         directory=sm8850/android16-6-4k
         case "$(uname -r)" in
             6.12.*-android16-5-*)
-                pages=$(kernel_page_size) || return 1
-                [ "$pages" = 4096 ] || return 1
                 directory=sm8850/android16-5-4k
                 ;;
         esac
@@ -221,9 +221,11 @@ sm8850_cdt_ready() {
 sm8850_boost_frequencies() {
     local dir="$cpu/cpufreq/policy$1" max points freq
     [ -r "$dir/scaling_boost_frequencies" ] || return 0
-    max=$(cat "$dir/cpuinfo_max_freq") || return 0
-    points=$(cat "$dir/scaling_boost_frequencies") || return 0
+    max=$(cat "$dir/cpuinfo_max_freq" 2>/dev/null) || return 0
+    case "$max" in ''|*[!0-9]*) return 0 ;; esac
+    points=$(cat "$dir/scaling_boost_frequencies" 2>/dev/null) || return 0
     for freq in $points; do
+        case "$freq" in ''|*[!0-9]*) continue ;; esac
         if [ "$freq" -le "$max" ]; then printf '%s\n' "$freq"; fi
     done
     return 0
@@ -340,8 +342,21 @@ probe_apns_slot() {
         if insmod "$work/sm8750_acd_observer.ko" "pdp=$domain" 2>/dev/null; then
             owned_observer=1
             observed=$(cat "$modules/sm8750_acd_observer/parameters/snapshot" 2>/dev/null || true)
-            rmmod sm8750_acd_observer 2>/dev/null || true
-            owned_observer=0
+            case "$observed" in
+                *" stable=0 "*)
+                    observed=$(cat "$modules/sm8750_acd_observer/parameters/snapshot" 2>/dev/null || true) ;;
+            esac
+            if rmmod sm8750_acd_observer 2>/dev/null; then
+                owned_observer=0
+            else
+                apns_slot=unknown
+                return 0
+            fi
+            case "$observed" in
+                ''|*" stable=0 "*)
+                    apns_slot=unknown
+                    return 0 ;;
+            esac
             if ! stock_slot "$observed"; then
                 apns_slot=external
                 return 0
@@ -415,7 +430,7 @@ maybe_persist_stock_baseline() {
     stock_baseline_candidate || return 0
     case "$boot_cdt:$action" in
         not_found:*|unknown:cdt_enable) ;;
-        applied:cdt_enable) is_sm8850 || return 0 ;;
+        applied:cdt_enable) is_sm8850 || is_sm8750p || is_sm8845 || return 0 ;;
         *) return 0 ;;
     esac
     plan_frequencies "$plan_file" >/dev/null || return 0
@@ -578,7 +593,7 @@ cdt_error() {
             CDT_ERR=backup_mismatch) printf 'ERROR 当前 CDT 与原厂备份不一致，请先还原分区。\n' >&2 ;;
             CDT_ERR=backup_invalid) printf 'ERROR 原厂 CDT 备份无效，已停止写入。\n' >&2 ;;
             CDT_ERR=layout_unconfirmed:*) printf 'ERROR 无法确认原厂 CDT 布局，请导出兼容性检测结果。\n' >&2 ;;
-            CDT_ERR=already_enabled) printf 'ERROR 当前 CDT 分区已启用 Key 7，无需重复构建。\n' >&2 ;;
+            CDT_ERR=already_enabled) printf 'ERROR 当前 CDT 分区已开启降压，无需重复构建。\n' >&2 ;;
             CDT_ERR=legacy_v6_restore_required) printf 'ERROR 当前 CDT 来自旧版错位布局，请先还原原厂备份。\n' >&2 ;;
             CDT_ERR=restore_image_size) printf 'ERROR CDT 镜像无法读取，或与分区大小不一致。\n' >&2 ;;
             CDT_ERR=restore_image_invalid) printf 'ERROR CDT 镜像损坏或不是原厂格式。\n' >&2 ;;
@@ -598,8 +613,12 @@ recover_cdt_if_pending() {
     printf 'CDT_RECOVERY_BEGIN\n'
     prepare_cdt_tool
     cdt_dev=$(find_cdt_dev) || die "发现待恢复 CDT，未找到 CDT 分区"
-    "$work/cdt_tool" recover "$cdt_dev" "$persistent/cdt-orig.bin" 2>"$work/recover.err" ||
+    "$work/cdt_tool" recover "$cdt_dev" "$persistent/cdt-orig.bin" >"$work/recover.out" 2>"$work/recover.err" ||
         cdt_error "$work/recover.err" "CDT 恢复失败"
+    cat "$work/recover.out"
+    if is_sm8845 && grep -q '^CDT_RECOVERY=previous_verified$' "$work/recover.out"; then
+        rm -f -- "$root/session/cdt-enable.boot" || true
+    fi
     cat "$work/recover.err" >&2
 }
 
@@ -628,9 +647,17 @@ run_cdt_operation() {
             fi
         fi
         if grep -q '^CDT_ERR=no_backup$' "$work/cdt.err"; then
-            die "CDT_NO_BACKUP 未找到原始 CDT 备份，若需移除 Key 7 恢复出厂请二次确认"
+            die "CDT_NO_BACKUP 未找到原始 CDT 备份，若需移除降压配置恢复出厂请二次确认"
         fi
         cdt_error "$work/cdt.err" "CDT 操作失败"
+    fi
+    if [ "$verb" = restore ]; then
+        if [ "${restore_marker_added:-0}" = 1 ] && grep -q '^CDT_ACTION=already_restored$' "$work/cdt.out"; then
+            rm -f -- "$persistent/cdt-restore.boot" || true
+        fi
+        if is_sm8845; then
+            rm -f -- "$root/session/cdt-enable.boot" || true
+        fi
     fi
     cat "$work/cdt.err" >&2
 }
@@ -747,11 +774,15 @@ run_pvc_sampler() {
         return 0
     fi
     cp "$ko_src" "$ko_dst"
+    : > "$work/pvc.owned"
     if ! insmod "$ko_dst" >/dev/null 2>&1; then
+        rm -f -- "$work/pvc.owned"
         printf 'PVC_STATUS unsupported\n' > "$out_file"
         return 0
     fi
-    rmmod sm8750_pvc_corr_ro >/dev/null 2>&1 || true
+    if rmmod sm8750_pvc_corr_ro >/dev/null 2>&1; then
+        rm -f -- "$work/pvc.owned"
+    fi
     parse_pvc_dmesg "$prev_t0" > "$out_file"
 }
 
@@ -1025,6 +1056,19 @@ fi
 if [ "$action" = read_frequencies ]; then
     [ "$#" = 0 ] || die "频点读取参数无效"
     [ "$(id -u)" = 0 ] || die "需要 Root 权限"
+    session="$root/session"
+    if [ -f "$session/stress-governors" ] || [ -f "$session/stress-qos" ]; then
+        boot=$(cat "$boot_file" 2>/dev/null || true)
+        if [ -n "$boot" ] && [ "$(cat "$session/boot" 2>/dev/null || true)" = "$boot" ]; then
+            mkdir -p "$root"
+            exec 9>"$root/lock"
+            if flock -n 9 9>&9; then
+                restore_governors || true
+                restore_frequency_lock || true
+            fi
+            exec 9>&-
+        fi
+    fi
     read_frequencies
     exit 0
 fi
@@ -1046,6 +1090,30 @@ if [ "$action" = diagnostics ]; then
     exit 0
 fi
 
+if [ "$action" = cpr_rails ]; then
+    [ "$#" = 0 ] || die "电源轨参数无效"
+    [ "$(id -u)" = 0 ] || die "需要 Root 权限"
+    [ -r "$bundle/cpr_rails_tool" ] || die "缺少电源轨解析组件"
+    slot=$(diagnostic_slot_suffix) || die "无法确认活动槽位"
+    xbl_dev=$(find_partition_dev "xbl$slot") || die "未找到 xbl$slot 分区"
+    xcfg_dev=$(find_partition_dev "xbl_config$slot") || xcfg_dev=-
+    qf_src=/sys/bus/nvmem/devices
+    [ -d "$qf_src" ] || die "未找到可读的 QFPROM 熔丝节点"
+    soc_rev=$(cat /sys/devices/soc0/revision 2>/dev/null || true)
+    soc_rev=${soc_rev:-2.0}
+    mkdir -p "$root"
+    work=$(mktemp -d "$root/cpr.XXXXXXXX")
+    trap 'rm -rf -- "$work"' EXIT
+    trap 'exit 143' TERM HUP INT
+    cp "$bundle/cpr_rails_tool" "$work/cpr_rails_tool"
+    chmod 700 "$work/cpr_rails_tool"
+    printf 'SLOT %s\n' "$slot"
+    printf 'SOC_MODEL %s\n' "$(getprop ro.soc.model)"
+    printf 'SOC_REV %s\n' "$soc_rev"
+    "$work/cpr_rails_tool" "$xbl_dev" "$qf_src" "$xcfg_dev" "$soc_rev"
+    exit $?
+fi
+
 if [ "$action" = diagnostic_file ]; then
     [ "$#" = 3 ] || die "诊断文件参数无效"
     [ "$(id -u)" = 0 ] || die "需要 Root 权限"
@@ -1062,6 +1130,7 @@ exec 9>"$root/lock"
 flock -n 9 9>&9 || die "有另一个降压或烤机任务正在运行"
 if [ "$action" = cdt_backup ]; then
     [ "$#" = 0 ] || die "备份参数无效"
+    [ ! -e "$persistent/cdt-orig.bin.transaction" ] || die "CDT 恢复记录尚未处理，请刷新"
     cdt_dev=$(find_cdt_dev) || die "未找到 CDT 分区"
     [ -b "$cdt_dev" ] || die "CDT 路径不是块设备"
     work=$(mktemp -d "$root/work.XXXXXXXX")
@@ -1081,7 +1150,7 @@ case "$boot" in ????????-????-????-????-????????????) ;; *) die "无法确认启
 case "$action" in
     cdt_status|cdt_recover|cdt_restore)
         work=$(mktemp -d "$root/work.XXXXXXXX")
-        trap 'rm -rf -- "$work"' EXIT
+        trap 'if [ "${restore_marker_added:-0}" = 1 ] && [ ! -f "$work/cdt.out" ]; then rm -f -- "$persistent/cdt-restore.boot" || true; fi; rm -rf -- "$work"' EXIT
         trap 'exit 143' TERM HUP INT
         trap '' PIPE
         if [ "$action" = cdt_restore ] || [ "$#" -gt 0 ]; then
@@ -1116,7 +1185,8 @@ case "$action" in
             cat "$work/cdt.status"
             if is_sm8845; then
                 printf 'CDT_STANDALONE=1\n'
-                if [ "$(cat "$root/session/cdt-enable.boot" 2>/dev/null || true)" = "$boot" ]; then
+                if grep -q '^CDT_DISK=slt_enabled$' "$work/cdt.status" &&
+                    [ "$(cat "$root/session/cdt-enable.boot" 2>/dev/null || true)" = "$boot" ]; then
                     printf 'CDT_PENDING_REBOOT=1\n'
                 fi
             fi
@@ -1199,8 +1269,8 @@ case "$action" in
         inspect_state
         [ "$state" != CDT_RECOVERY_REQUIRED ] || die "当前 CDT 与原厂备份不一致，请先还原分区"
         if is_sm8845; then
-            [ "$state" = STOCK_UNMODIFIED ] && [ "$cdt_empty_can_enable" = 1 ] ||
-                die "仅支持已确认原厂模板的全零 CDT"
+            [ "$state" = STOCK_UNMODIFIED ] && [ "$cdt_layout_can_enable" = 1 ] ||
+                die "当前 CDT 布局或启动状态不满足安全写入条件"
         elif is_sm8850; then
             sm8850_cdt_ready || die "当前 CDT 布局或启动状态不满足安全写入条件"
         fi
@@ -1221,8 +1291,14 @@ case "$action" in
         printf 'CDT_PRE_STATE=%s\n' "$state" >&2
         [ "$state" != CDT_RECOVERY_REQUIRED ] || die "当前 CDT 与原厂备份不一致，请先还原分区"
         if is_sm8845; then
-            [ "$state" = STOCK_UNMODIFIED ] && [ "$cdt_empty_can_enable" = 1 ] ||
-                die "仅支持已确认原厂模板的全零 CDT"
+            [ "$state" = STOCK_UNMODIFIED ] && [ "$cdt_layout_can_enable" = 1 ] ||
+                die "当前 CDT 布局或启动状态不满足安全写入条件"
+            if kernel_module_asset qcom-scmi-ro >/dev/null 2>&1; then
+                cdt_stage capture_plan
+                if load_scmi_module && plan > "$work/current" && validate_current_plan; then
+                    maybe_persist_stock_baseline "$work/current"
+                fi
+            fi
             printf '%s\n' "$boot" > "$session/cdt-enable.boot" ||
                 die "无法记录本次写入的启动 ID"
             cdt_stage write_and_verify

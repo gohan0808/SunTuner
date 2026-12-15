@@ -1,4 +1,9 @@
+#ifndef _GNU_SOURCE
+#define _GNU_SOURCE
+#endif
+#ifndef _POSIX_C_SOURCE
 #define _POSIX_C_SOURCE 200809L
+#endif
 
 #include "cdt_fdt.h"
 
@@ -132,10 +137,28 @@ static void write_u16_le(uint8_t *p, uint16_t v) {
     p[1] = (uint8_t)((v >> 8) & 0xffu);
 }
 
-static int read_entire_fd(int fd, uint8_t **out_buf, size_t *out_len, size_t max_len) {
+static int fd_size(int fd, uint64_t *out_size) {
+    struct stat st;
+    if (fstat(fd, &st) != 0) return -1;
+#ifdef BLKGETSIZE64
+    if (S_ISBLK(st.st_mode)) {
+        uint64_t bytes = 0;
+        if (ioctl(fd, BLKGETSIZE64, &bytes) == 0) {
+            *out_size = bytes;
+            return 0;
+        }
+    }
+#endif
     off_t end = lseek(fd, 0, SEEK_END);
     if (end < 0) return -1;
-    if (end < CDT_MIN_PART_SIZE || (uintmax_t)end > max_len) {
+    *out_size = (uint64_t)end;
+    return 0;
+}
+
+static int read_entire_fd(int fd, uint8_t **out_buf, size_t *out_len, size_t max_len) {
+    uint64_t end = 0;
+    if (fd_size(fd, &end) != 0) return -1;
+    if (end < CDT_MIN_PART_SIZE || end > max_len) {
         errno = EINVAL;
         return -1;
     }
@@ -207,23 +230,97 @@ static int write_all_fd(int fd, const uint8_t *buf, size_t len) {
     return rc;
 }
 
-static void invalidate_block_cache(int fd) {
-#ifdef BLKFLSBUF
+static int invalidate_block_cache(int fd) {
     struct stat st;
-    if (fstat(fd, &st) == 0 && S_ISBLK(st.st_mode)) {
-        (void)ioctl(fd, BLKFLSBUF);
-    }
+    if (fstat(fd, &st) != 0) return -1;
+    if (!S_ISBLK(st.st_mode)) return 0;
+#ifdef BLKFLSBUF
+    return ioctl(fd, BLKFLSBUF) == 0 ? 0 : -1;
 #else
-    (void)fd;
+    errno = ENOTSUP;
+    return -1;
 #endif
+}
+
+/* Read directly from physical media on block devices (bypassing Linux page cache)
+ * so verification never mistakes stale RAM pages for committed flash bytes. */
+static int read_file_uncached(const char *path, uint8_t **out_buf, size_t *out_len) {
+    struct stat st;
+    if (stat(path, &st) != 0) return -1;
+    if (!S_ISBLK(st.st_mode)) {
+        return read_file_exact(path, out_buf, out_len);
+    }
+#ifdef O_DIRECT
+    int dfd = open(path, O_RDONLY | O_DIRECT);
+    if (dfd >= 0) {
+        uint64_t end = 0;
+        size_t align = 4096;
+#ifdef BLKSSZGET
+        int ssz = 0;
+        if (ioctl(dfd, BLKSSZGET, &ssz) == 0 && ssz > 0 && (size_t)ssz > align) {
+            align = (size_t)ssz;
+        }
+#endif
+        if (fd_size(dfd, &end) == 0 && end >= CDT_MIN_PART_SIZE && end <= CDT_MAX_PART_SIZE &&
+            (end % align) == 0 && lseek(dfd, 0, SEEK_SET) == 0) {
+            size_t size = (size_t)end;
+            void *aligned = NULL;
+            if (posix_memalign(&aligned, align, size) == 0) {
+                uint8_t *buf = aligned;
+                size_t done = 0;
+                int ok = 1;
+                while (done < size) {
+                    ssize_t n = read(dfd, buf + done, size - done);
+                    if (n < 0) {
+                        if (errno == EINTR) continue;
+                        ok = 0;
+                        break;
+                    }
+                    if (n == 0) {
+                        errno = EIO;
+                        ok = 0;
+                        break;
+                    }
+                    done += (size_t)n;
+                }
+                int saved = errno;
+                close(dfd);
+                if (ok) {
+                    *out_buf = buf;
+                    *out_len = size;
+                    return 0;
+                }
+                free(buf);
+                errno = saved;
+            } else {
+                close(dfd);
+            }
+        } else {
+            close(dfd);
+        }
+    }
+#endif
+    int fd = open(path, O_RDONLY);
+    if (fd < 0) return -1;
+    if (invalidate_block_cache(fd) != 0) {
+        int saved = errno;
+        close(fd);
+        errno = saved;
+        return -1;
+    }
+    int rc = read_entire_fd(fd, out_buf, out_len, CDT_MAX_PART_SIZE);
+    int saved = errno;
+    close(fd);
+    errno = saved;
+    return rc;
 }
 
 static int write_block(const char *path, const uint8_t *buf, size_t len, int *attempted) {
     *attempted = 0;
     int fd = open(path, O_RDWR);
     if (fd < 0) return -1;
-    off_t end = lseek(fd, 0, SEEK_END);
-    if (end < 0 || (size_t)end != len || lseek(fd, 0, SEEK_SET) < 0) {
+    uint64_t end = 0;
+    if (fd_size(fd, &end) != 0 || end != (uint64_t)len || lseek(fd, 0, SEEK_SET) < 0) {
         close(fd);
         errno = EINVAL;
         return -1;
@@ -231,21 +328,24 @@ static int write_block(const char *path, const uint8_t *buf, size_t len, int *at
     *attempted = 1;
     if (write_all_fd(fd, buf, len) != 0) {
         int saved = errno;
+        (void)invalidate_block_cache(fd);
         close(fd);
         errno = saved;
         return -1;
     }
-    invalidate_block_cache(fd);
+    if (invalidate_block_cache(fd) != 0) {
+        fprintf(stderr, "CDT_INFO=blkflsbuf_failed errno=%d\n", errno);
+    }
     return close(fd);
 }
 
-/* A fresh open and a full comparison distinguish a committed image from a
+/* A fresh uncached open and full comparison distinguish a committed image from a
  * partial write. Retry read errors and mismatches before deciding to roll back. */
 static int image_matches(const char *path, const uint8_t *buf, size_t len) {
     for (int i = 0; i < 3; i++) {
         uint8_t *verify = NULL;
         size_t verify_len = 0;
-        if (read_file_exact(path, &verify, &verify_len) == 0) {
+        if (read_file_uncached(path, &verify, &verify_len) == 0) {
             int match = verify_len == len && memcmp(buf, verify, len) == 0;
             free(verify);
             if (match) return 1;
@@ -261,13 +361,21 @@ static int sync_block(const char *path) {
     int rc = sync_fd(fd);
     int saved = errno;
     if (rc == 0) {
-        invalidate_block_cache(fd);
-        return close(fd);
+        int inv = invalidate_block_cache(fd);
+        int inv_err = errno;
+        int crc = close(fd);
+        if (inv != 0) {
+            errno = inv_err;
+            return -1;
+        }
+        return crc;
     }
     close(fd);
     errno = saved;
     return -1;
 }
+
+static int sync_parent(const char *path);
 
 static int save_backup_atomic(const char *backup_path, const uint8_t *buf, size_t len) {
     char tmp_path[1024];
@@ -297,6 +405,11 @@ static int save_backup_atomic(const char *backup_path, const uint8_t *buf, size_
         errno = saved;
         return -1;
     }
+    if (sync_parent(backup_path) != 0) {
+        int saved = errno;
+        errno = saved;
+        return -1;
+    }
     return 0;
 }
 
@@ -313,6 +426,10 @@ static int sync_parent(const char *path) {
     char dir[1024];
     const char *slash = strrchr(path, '/');
     size_t len = slash ? (size_t)(slash - path) : 0;
+    if (len >= sizeof(dir)) {
+        errno = ENAMETOOLONG;
+        return -1;
+    }
     if (len == 0) {
         strcpy(dir, slash ? "/" : ".");
     } else {
@@ -335,6 +452,8 @@ static void finish_transaction(const char *journal) {
 
 static const char *operation_result = "unchanged";
 
+static int parse_cdt(const uint8_t *buf, size_t len, cdt_parsed_t *out);
+
 static int restore_previous(const char *device, const uint8_t *previous, size_t len) {
     if (image_matches(device, previous, len) && sync_block(device) == 0 &&
         image_matches(device, previous, len)) return 0;
@@ -342,7 +461,10 @@ static int restore_previous(const char *device, const uint8_t *previous, size_t 
         fprintf(stderr, "CDT_STEP=rollback_write attempt=%d\n", i + 1);
         int attempted;
         int rc = write_block(device, previous, len, &attempted);
-        if ((rc == 0 || sync_block(device) == 0) && image_matches(device, previous, len))
+        if (rc == 0 && image_matches(device, previous, len))
+            return 0;
+        if (rc != 0 && attempted && image_matches(device, previous, len) &&
+            sync_block(device) == 0 && image_matches(device, previous, len))
             return 0;
     }
     return -1;
@@ -357,7 +479,7 @@ static int recover_transaction(const char *device, const char *backup_path) {
         if (errno == ENOENT) return 0;
         goto failed;
     }
-    if (read_file_exact(device, &current, &len) != 0) goto failed;
+    if (read_file_uncached(device, &current, &len) != 0) goto failed;
     if (size != 2 * len) { errno = EINVAL; goto failed; }
 
     // A completed write can outlive the process that was supposed to report it.
@@ -367,11 +489,16 @@ static int recover_transaction(const char *device, const char *backup_path) {
             goto complete;
         }
     } else {
-        // Do not overwrite an unrelated image installed outside the app.
-        for (size_t i = 0; i < len; i++) {
-            if (current[i] != record[i] && current[i] != record[len + i]) {
-                errno = EINVAL;
-                goto failed;
+        // Do not overwrite a valid unrelated CDT image installed outside the app;
+        // however, a torn/corrupted write must still roll back to previous.
+        cdt_parsed_t cur_parsed;
+        int cur_valid = parse_cdt(current, len, &cur_parsed) == 0 && cur_parsed.state != DISK_CORRUPT;
+        if (cur_valid) {
+            for (size_t i = 0; i < len; i++) {
+                if (current[i] != record[i] && current[i] != record[len + i]) {
+                    errno = EINVAL;
+                    goto failed;
+                }
             }
         }
     }
@@ -400,8 +527,14 @@ static int replace_cdt(const char *device, const char *backup_path,
     memcpy(record, previous, len);
     memcpy(record + len, target, len);
     int rc = save_backup_atomic(journal, record, 2 * len);
+    int jerr = errno;
     free(record);
-    if (rc != 0 || sync_parent(journal) != 0) return -1;
+    if (rc != 0) {
+        /* Write has not started; remove any un-synced journal so status is not deadlocked. */
+        unlink(journal);
+        errno = jerr;
+        return -1;
+    }
 
     int attempted;
     fprintf(stderr, "CDT_STEP=write_target\n");
@@ -621,7 +754,7 @@ static platform_hint_t platform_from_cdt(const cdt_parsed_t *cdt) {
     };
 }
 
-static const cdb_layout_t *resolve_empty_cdt_hint(platform_hint_t *hint, const char **check) {
+static const cdb_layout_t *resolve_empty_cdt_hint(platform_hint_t *hint, const char **check, int explicit_hint) {
     int requires_template;
     uint8_t default_version = default_cdt_version(&requires_template);
     /* Preserve the established SM8750 default when neither the boot log nor sysfs identify a board. */
@@ -638,7 +771,10 @@ static const cdb_layout_t *resolve_empty_cdt_hint(platform_hint_t *hint, const c
         *check = read_firmware_template(hint);
         return hint->template_layout;
     }
-    const cdb_layout_t *layout = default_version != 6 && hint->ver >= 4
+    int allow_legacy_default = explicit_hint
+        ? (default_version != 6 && hint->ver >= 4)
+        : (default_version == 5 && !requires_template && hint->ver == 5);
+    const cdb_layout_t *layout = allow_legacy_default
         ? find_cdb_layout(hint->ver, NULL, 0, 0) : NULL;
     *check = layout ? "confirmed" : "unsupported";
     return layout;
@@ -701,13 +837,14 @@ static const char *detect_boot_cdt_state(platform_hint_t *hint) {
             unsigned long sub_num = 0UL;
             int has_version = read_platform_value("/sys/devices/soc0/platform_version", 0x00ff00ffUL, &ver_num);
             int has_subtype = read_platform_value("/sys/devices/soc0/platform_subtype_id", UINT8_MAX, &sub_num);
-            if ((platform_id == CDT_PLATFORM_QRD || requires_template) &&
-                (!default_version || !has_version || !has_subtype)) {
+            if (!default_version ||
+                ((platform_id != CDT_PLATFORM_MTP || default_version != 5 || requires_template) &&
+                 (!has_version || !has_subtype))) {
                 hint->state = PLATFORM_NO_DEFAULT;
             } else {
                 *hint = (platform_hint_t){
                     .state = PLATFORM_IDENTIFIED,
-                    .ver = default_version ? default_version : 5,
+                    .ver = default_version,
                     .platform_id = platform_id,
                     .major = (uint8_t)(ver_num >> 16),
                     .minor = (uint8_t)ver_num,
@@ -791,10 +928,12 @@ static int edit_cdb_key7(const uint8_t *orig, size_t part_len, const cdt_parsed_
     return 0;
 }
 
+static int is_legacy_enabled(const uint8_t *data, size_t len, cdt_parsed_t *cdt);
+
 static int edit_stock_key7(const uint8_t *buf, size_t len, const cdt_parsed_t *parsed,
                           uint8_t value, uint8_t *image) {
     if (edit_cdb_key7(buf, len, parsed, value, image, 0) == 0) return 0;
-    if (parsed->version == 5 && !parsed->has_key7 && errno == ENOSPC) {
+    if (parsed->version <= 5 && !parsed->has_key7 && errno == ENOSPC) {
         const size_t end = (size_t)parsed->descs[0].offset + parsed->descs[0].size;
         for (int i = 1; i < parsed->block_count; i++) {
             const cdt_desc_t *block = &parsed->descs[i];
@@ -806,14 +945,59 @@ static int edit_stock_key7(const uint8_t *buf, size_t len, const cdt_parsed_t *p
     return -1;
 }
 
+static int remove_cdb_key7(const uint8_t *orig, size_t part_len, const cdt_parsed_t *parsed,
+                           uint8_t *img) {
+    const size_t header = parsed->descs[0].offset;
+    const size_t hdr_len = parsed->layout->header_size;
+    const size_t key_start = header + hdr_len;
+    const size_t old_size = parsed->descs[0].size;
+    const size_t keys_bytes = (size_t)parsed->key_count * 2u;
+    if (header + old_size > part_len || hdr_len + keys_bytes > old_size) {
+        errno = EINVAL;
+        return -1;
+    }
+    const size_t trailing = old_size - hdr_len - keys_bytes;
+    uint8_t kept_keys[255];
+    uint8_t kept_vals[255];
+    uint8_t kept_count = 0;
+    for (uint8_t i = 0; i < parsed->key_count; i++) {
+        if (parsed->keys[i] == CDT_SLT_KEY) continue;
+        kept_keys[kept_count] = parsed->keys[i];
+        kept_vals[kept_count] = parsed->vals[i];
+        kept_count++;
+    }
+    const size_t removed_bytes = (size_t)(parsed->key_count - kept_count) * 2u;
+    const size_t new_size = old_size - removed_bytes;
+    memcpy(img, orig, part_len);
+    img[header + parsed->layout->count_offset] = kept_count;
+    for (uint8_t i = 0; i < kept_count; i++) {
+        img[key_start + (size_t)i * 2u] = kept_keys[i];
+        img[key_start + (size_t)i * 2u + 1u] = kept_vals[i];
+    }
+    if (trailing > 0) {
+        memmove(img + key_start + (size_t)kept_count * 2u,
+                orig + key_start + keys_bytes, trailing);
+    }
+    if (removed_bytes > 0) {
+        memset(img + header + new_size, 0, removed_bytes);
+    }
+    write_u16_le(img + CDT_HEADER_SIZE + 2, (uint16_t)new_size);
+    return 0;
+}
+
 static const char *check_stock_layout(const uint8_t *buf, size_t len, const cdt_parsed_t *parsed) {
     if (parsed->version >= 6) {
         platform_hint_t hint = platform_from_cdt(parsed);
         const char *check = read_firmware_template(&hint);
         if (strcmp(check, "confirmed") != 0) return check;
         if (hint.template_layout != parsed->layout) return "layout_mismatch";
+        cdt_parsed_t legacy;
+        if (is_legacy_enabled(buf, len, &legacy) && hint.template_size >= 9 &&
+            memcmp(buf + parsed->descs[0].offset + 5, hint.template + 5, 4) != 0) {
+            return "layout_mismatch";
+        }
     }
-    if (parsed->version >= 5 && edit_stock_key7(buf, len, parsed, 1, NULL) != 0) {
+    if (edit_stock_key7(buf, len, parsed, 1, NULL) != 0) {
         return "no_space";
     }
     return "confirmed";
@@ -891,7 +1075,7 @@ static int build_cdt_image(
         return 0;
     }
 
-    if (set_key7 && (parsed->version >= 6 || (parsed->version == 5 && !repack_v5))) {
+    if (set_key7 && (parsed->version >= 6 || !repack_v5)) {
         if (edit_stock_key7(orig, part_len, parsed, key7_value, img) != 0) {
             free(img);
             return -1;
@@ -940,7 +1124,26 @@ static int build_cdt_image(
         parsed->version == 5 && parsed->fusion == 0 && hint->state == PLATFORM_IDENTIFIED &&
         parsed->platform_id == hint->platform_id && parsed->major == hint->major &&
         parsed->minor == hint->minor && parsed->subtype == hint->subtype) {
-        /* Fallback clean stock when partition originally held only our injected Key 7 record. */
+        uint8_t *expected_empty = calloc(1, part_len);
+        if (!expected_empty) {
+            free(img);
+            return -1;
+        }
+        int matches_empty_origin =
+            build_empty_cdt(expected_empty, hint, parsed->layout, parsed->key7_val) == 0 &&
+            memcmp(orig, expected_empty, part_len) == 0;
+        free(expected_empty);
+        if (matches_empty_origin) {
+            /* Fallback clean stock ONLY when partition byte-matches our synthesized empty-origin image. */
+            *out_img = img;
+            return 0;
+        }
+    }
+    if (!set_key7) {
+        if (remove_cdb_key7(orig, part_len, parsed, img) != 0) {
+            free(img);
+            return -1;
+        }
         *out_img = img;
         return 0;
     }
@@ -1053,19 +1256,25 @@ static const char *compare_backup(const uint8_t *backup, size_t backup_len,
             platform_hint_t hint = platform_from_cdt(&active);
             if (parsed.state == DISK_EMPTY && (active.version >= 6 || active.key_count > 1)) {
                 read_firmware_template(&hint);
-                if (hint.template_layout != active.layout && active.key_count == 1) {
-                    /* A canonical single-key image can still match an empty backup after an OTA. */
-                    hint.template_layout = active.layout;
-                    hint.template_size = active.layout->header_size;
-                    memcpy(hint.template, current + active.descs[0].offset, hint.template_size);
-                    hint.template[active.layout->count_offset] = 0;
-                }
             }
             uint8_t *expected = NULL;
             if (build_cdt_with_key7(backup, len, &parsed, &hint, 1, 1, &expected) == 0) {
                 int matches = memcmp(current, expected, len) == 0;
                 free(expected);
                 if (matches) return "enabled_match";
+            }
+            if (parsed.state == DISK_EMPTY && active.version >= 6 && active.key_count == 1) {
+                /* A canonical single-key v6 image can still match an empty backup after an OTA
+                 * changes xbl_config OEM bytes while keeping the same layout. */
+                hint.template_layout = active.layout;
+                hint.template_size = active.layout->header_size;
+                memcpy(hint.template, current + active.descs[0].offset, hint.template_size);
+                hint.template[active.layout->count_offset] = 0;
+                if (build_cdt_with_key7(backup, len, &parsed, &hint, 1, 1, &expected) == 0) {
+                    int matches = memcmp(current, expected, len) == 0;
+                    free(expected);
+                    if (matches) return "enabled_match";
+                }
             }
             /* An older build could repack a v5 image when inserting Key 7. */
             if (parsed.state == DISK_STOCK && parsed.version == 5 &&
@@ -1157,7 +1366,7 @@ static int cmd_status_with_hint(const char *dev_path, const char *backup_path, c
     const char *source = "none", *check = "unsupported";
     int can_enable = 0;
     if (disk_state == DISK_EMPTY) {
-        layout = resolve_empty_cdt_hint(&hint, &check);
+        layout = resolve_empty_cdt_hint(&hint, &check, override_hint != NULL);
         source = hint.ver >= 6 || hint.requires_template ? "active_xbl_config" : "platform";
         can_enable = layout != NULL;
         if (hint.template_size && hint.template[layout->count_offset] == UINT8_MAX) {
@@ -1218,12 +1427,7 @@ static int prepare_enabled_cdt(
         return 1;
     }
     cdt_parsed_t parsed;
-    if (parse_cdt(buf, len, &parsed) != 0 || parsed.state == DISK_CORRUPT) {
-        free(buf);
-        fprintf(stderr, "cdt_tool: refusing to overwrite unrecognized non-CDT partition data\n");
-        return 2;
-    }
-
+    int parse_rc = parse_cdt(buf, len, &parsed);
     const char *original = backup_status(backup_path, buf, len);
     if (strcmp(original, "legacy_enabled_match") == 0 ||
         (strcmp(original, "match") != 0 && may_be_legacy_enabled(buf, len, &parsed))) {
@@ -1231,12 +1435,22 @@ static int prepare_enabled_cdt(
         fprintf(stderr, "CDT_ERR=legacy_v6_restore_required\n");
         return 3;
     }
+    if (parse_rc != 0 || parsed.state == DISK_CORRUPT) {
+        free(buf);
+        fprintf(stderr, "cdt_tool: refusing to overwrite unrecognized non-CDT partition data\n");
+        return 2;
+    }
     if (strcmp(original, "mismatch") == 0 || strcmp(original, "invalid") == 0) {
         free(buf);
         fprintf(stderr, "CDT_ERR=backup_%s\n", original);
         return 3;
     }
-    if (parsed.state == DISK_SLT_ENABLED && parsed.key7_val == 1) {
+    if (parsed.state == DISK_SLT_ENABLED) {
+        if (parsed.key7_val != 1) {
+            free(buf);
+            fprintf(stderr, "CDT_ERR=unexpected_key7\n");
+            return 4;
+        }
         if (allow_already_enabled) {
             print_disk_status(buf, len, original);
             free(buf);
@@ -1257,7 +1471,7 @@ static int prepare_enabled_cdt(
     }
     const char *check = "confirmed";
     if (parsed.state == DISK_EMPTY) {
-        resolve_empty_cdt_hint(&detected, &check);
+        resolve_empty_cdt_hint(&detected, &check, override_hint != NULL);
     } else {
         check = check_stock_layout(buf, len, &parsed);
     }
@@ -1369,7 +1583,19 @@ static int cmd_restore_with_hint(
         return 1;
     }
 
-    if (import_path || access(backup_path, F_OK) == 0) {
+    struct stat bak_st;
+    int has_backup_file = 0;
+    if (!import_path) {
+        if (stat(backup_path, &bak_st) == 0) {
+            has_backup_file = 1;
+        } else if (errno != ENOENT) {
+            free(cur);
+            fprintf(stderr, "CDT_ERR=backup_invalid\n");
+            return 3;
+        }
+    }
+
+    if (import_path || has_backup_file) {
         const char *source = import_path ? import_path : backup_path;
         uint8_t *bak = NULL;
         size_t bak_len = 0;
@@ -1399,12 +1625,13 @@ static int cmd_restore_with_hint(
         }
         if (import_path) {
             const char *stored_status = backup_status(backup_path, bak, bak_len);
-            if (legacy_match && strcmp(stored_status, "missing") != 0) {
+            if (legacy_match && strcmp(stored_status, "missing") != 0 &&
+                strcmp(stored_status, "invalid") != 0) {
                 stored_status = image_matches(backup_path, bak, bak_len) ? "match" : "mismatch";
             }
             if (strcmp(stored_status, "mismatch") == 0 ||
                 (strcmp(stored_status, "match") != 0 &&
-                 (save_backup_atomic(backup_path, bak, bak_len) != 0 || sync_parent(backup_path) != 0))) {
+                 save_backup_atomic(backup_path, bak, bak_len) != 0)) {
                 free(bak);
                 free(cur);
                 fprintf(stderr, "CDT_ERR=restore_backup_conflict\n");
@@ -1438,7 +1665,13 @@ static int cmd_restore_with_hint(
     }
 
     cdt_parsed_t cur_parsed;
-    if (parse_cdt(cur, cur_len, &cur_parsed) != 0 || cur_parsed.state == DISK_CORRUPT) {
+    int cur_rc = parse_cdt(cur, cur_len, &cur_parsed);
+    if (may_be_legacy_enabled(cur, cur_len, &cur_parsed)) {
+        free(cur);
+        fprintf(stderr, "CDT_ERR=legacy_v6_restore_required\n");
+        return 3;
+    }
+    if (cur_rc != 0 || cur_parsed.state == DISK_CORRUPT) {
         free(cur);
         fprintf(stderr, "cdt_tool: cannot clean-restore corrupt CDT without backup\n");
         return 3;

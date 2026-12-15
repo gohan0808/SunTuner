@@ -24,7 +24,6 @@
     <string name="settings_title">设置</string>
     <string name="settings_theme_mode">深浅色</string>
     <string name="settings_accent_color">主色</string>
-    <string name="settings_language">语言</string>
     <string name="language_system">跟随系统</string>
     <string name="theme_system">跟随系统</string>
     <string name="theme_light">浅色</string>
@@ -49,18 +48,6 @@
 
     <!-- Voltage screen & CDT -->
     <string name="voltage_title">电压计划</string>
-    <string name="plan_state_stock">原厂 CDT</string>
-    <string name="plan_state_written">CDT 已写入</string>
-    <string name="plan_state_recovery_required">CDT 与备份不一致</string>
-    <string name="plan_state_external_runtime">外部运行时校准</string>
-    <string name="plan_state_corrupt">CDT 分区异常</string>
-    <string name="cdt_status_uncertain">CDT 状态待确认</string>
-    <string name="cdt_status_legacy_v6">旧版 CDT · 需还原</string>
-    <string name="cdt_status_pending_reboot">CDT 已写 · 待重启</string>
-    <string name="cdt_status_unconfirmed">CDT 已写 · 效果未确认</string>
-    <string name="cdt_status_voltage_dropped">CDT 已写 · 计划电压下降</string>
-    <string name="cdt_status_voltage_changed">CDT 已写 · 计划电压有变化</string>
-    <string name="cdt_status_voltage_unchanged">CDT 已写 · 计划电压无变化</string>
     <string name="cdt_backup_button">备份 CDT</string>
     <string name="cdt_enable_button">开启降压</string>
     <string name="cdt_restore_stock_button">还原原厂</string>
@@ -78,12 +65,10 @@
     <string name="voltage_plan_unavailable">当前电压计划不可用。</string>
     <string name="voltage_plan_missing_module">当前内核缺少匹配的电压读表模块。</string>
     <string name="voltage_plan_tap_refresh">当前电压计划不可用，点击右上角刷新。</string>
-    <string name="voltage_system_frequencies">PDP%1$d · 系统频点 MHz</string>
     <string name="voltage_chart_title">频率与电压</string>
     <string name="voltage_chart_estimated">SCMI 估算</string>
     <string name="voltage_chart_description">各核心簇的频率与电压曲线</string>
     <string name="voltage_legend_stock">原厂</string>
-    <string name="voltage_legend_current">当前</string>
     <string name="voltage_col_power">估算功耗 mW</string>
     <string name="voltage_col_current">当前</string>
     <string name="voltage_col_voltage">电压 mV</string>
@@ -93,7 +78,7 @@
     <string name="cdt_backup_saved_title">CDT 分区已备份</string>
     <string name="cdt_backup_saved_body">当前 CDT 完整镜像已保存到所选位置。</string>
     <string name="cdt_built_saved_title">已构建 CDT 已保存</string>
-    <string name="cdt_built_saved_body">含 Key 7 = 1 的完整 CDT 镜像已保存到所选位置。应用已保留原厂备份，请通过其它渠道将该镜像刷入 cdt 分区并重启生效；后续仍可通过本应用还原。</string>
+    <string name="cdt_built_saved_body">已开启降压的完整 CDT 镜像已保存到所选位置。应用已保留原厂备份，请通过其它渠道将该镜像刷入 cdt 分区并重启生效；后续仍可通过本应用还原。</string>
     <string name="cdt_write_failed_title">无法直接写入 CDT 分区</string>
     <string name="cdt_write_failed_untouched">当前 CDT 分区未改动，应用已为你保留原厂备份。</string>
     <string name="cdt_write_failed_guidance">你可以先下载已构建好的 CDT 镜像，再通过其它渠道刷入 cdt 分区并重启；即使自行刷入，后续仍可通过本应用还原原厂分区。</string>
@@ -105,7 +90,7 @@
     <string name="cdt_reboot_restored_title">CDT 还原成功</string>
     <string name="cdt_reboot_restored_body">分区已还原并校验，需要重启恢复原厂电压。</string>
     <string name="cdt_no_backup_title">未找到原厂备份</string>
-    <string name="cdt_no_backup_body">该机在安装本应用前已含 Key 7。是否直接移除 Key 7（或还原空分区）？</string>
+    <string name="cdt_no_backup_body">该机在安装本应用前已开启降压。是否直接移除降压配置（或还原空分区）？</string>
 
     <!-- Compatibility screen -->
     <string name="compat_title">兼容性检测结果</string>
@@ -173,7 +158,6 @@
     <string name="benchmark_threads">线程</string>
     <string name="benchmark_threads_dec">减少线程</string>
     <string name="benchmark_threads_inc">增加线程</string>
-    <string name="benchmark_threads_desc">线程数</string>
     <string name="benchmark_freq_mode">调频</string>
     <string name="freq_mode_system">系统</string>
     <string name="freq_mode_max">性能</string>
@@ -187,8 +171,6 @@
     <string name="benchmark_stop">停止烤机</string>
     <string name="benchmark_elapsed">%1$d / %2$d 秒</string>
     <string name="benchmark_refresh_first">请先在电压页刷新设备信息。</string>
-    <string name="benchmark_cores">核心</string>
-    <string name="benchmark_presets">预设</string>
     <string name="core_preset_all">全核 0–7</string>
     <string name="core_preset_big">双大核 6–7</string>
     <string name="core_preset_little">中/小核 0–5</string>
@@ -271,7 +253,7 @@
     <string name="status_exporting_cdt_log">正在导出 CDT 刷入日志…</string>
     <string name="status_backing_up_cdt">正在备份当前 CDT 分区…</string>
     <string name="status_building_cdt">正在构建并保存 CDT 镜像…</string>
-    <string name="status_enabling_cdt">正在备份原厂 CDT 并写入 Key 7 = 1…</string>
+    <string name="status_enabling_cdt">正在备份原厂 CDT 并写入降压配置…</string>
     <string name="status_restoring_cdt">正在还原 CDT 分区并逐字节校验…</string>
     <string name="status_rebooting">正在重启设备…</string>
     <string name="status_preparing_load">正在准备压测…</string>
@@ -350,7 +332,7 @@
     <string name="backend_err_cdt_backup_mismatch">当前 CDT 与原厂备份不一致，请先还原分区。</string>
     <string name="backend_err_cdt_backup_invalid">原厂 CDT 备份无效，已停止写入。</string>
     <string name="backend_err_cdt_layout_unconfirmed">无法确认原厂 CDT 布局，请导出兼容性检测结果。</string>
-    <string name="backend_err_cdt_already_enabled">当前 CDT 分区已启用 Key 7，无需重复构建。</string>
+    <string name="backend_err_cdt_already_enabled">当前 CDT 分区已开启降压，无需重复构建。</string>
     <string name="backend_err_cdt_legacy_v6">当前 CDT 来自旧版错位布局，请先还原原厂备份。</string>
     <string name="backend_err_cdt_restore_size">CDT 镜像无法读取，或与分区大小不一致。</string>
     <string name="backend_err_cdt_restore_invalid">CDT 镜像损坏或不是原厂格式。</string>
@@ -365,7 +347,7 @@
     <string name="backend_err_cdt_pending_recovery">CDT 恢复记录尚未处理，请刷新</string>
     <string name="backend_err_cdt_empty_only">仅支持已确认原厂模板的全零 CDT</string>
     <string name="backend_err_cdt_unsafe_state">当前 CDT 布局或启动状态不满足安全写入条件</string>
-    <string name="backend_err_cdt_no_backup">未找到原始 CDT 备份，若需移除 Key 7 恢复出厂请二次确认</string>
+    <string name="backend_err_cdt_no_backup">未找到原始 CDT 备份，若需移除降压配置并恢复出厂请二次确认</string>
     <string name="backend_err_scmi_plan_invalid">SCMI 电压计划校验失败</string>
     <string name="backend_err_scmi_freq_mismatch">系统频点与 SCMI 计划不匹配</string>
     <string name="backend_err_policy_no_perf">policy%1$s 缺少 performance 调速器</string>
@@ -383,4 +365,118 @@
     <string name="backend_err_policy_governor_not_perf">policy%1$s 未进入 performance 模式</string>
     <string name="backend_err_policy_freq_read_failed">无法读取 policy%1$s 频点表</string>
     <string name="backend_err_delete_refused">系统拒绝删除 %1$s</string>
+    <string name="backend_err_cpr_args_invalid">电源轨参数无效</string>
+    <string name="backend_err_cpr_tool_missing">缺少电源轨解析组件</string>
+    <string name="backend_err_qfprom_not_found">未找到可读的 QFPROM 熔丝节点</string>
+    <string name="backend_err_cpr_table_not_found">当前 XBL 分区未找到匹配的 CPR 电压表结构</string>
+    <string name="backend_err_cpr_empty_result">未计算出任何有效电源轨电压表</string>
+    <string name="backend_err_xbl_partition_not_found">未找到 %1$s 分区</string>
+    <string name="backend_err_qfprom_read_failed">无法读取 QFPROM 熔丝（%1$s）</string>
+    <string name="backend_err_xbl_read_failed">无法读取 XBL 分区（%1$s）</string>
+
+    <!-- System Power Rails screen -->
+    <string name="rails_title">系统电源轨</string>
+    <string name="rails_loading">正在读取芯片熔丝与固件电压表…</string>
+    <string name="rails_cat_memory_bus">内存与总线</string>
+    <string name="rails_cat_gpu">GPU 图形</string>
+    <string name="rails_cat_media_ai">多媒体与 AI</string>
+    <string name="rails_cat_modem_lpi">基带与待机</string>
+    <string name="rails_badge_exact">熔丝精确</string>
+    <string name="rails_badge_aging">含老化 ±4 mV</string>
+    <string name="rails_badge_closed_loop">闭环调压</string>
+    <string name="rails_badge_open_loop">开环固定</string>
+    <string name="rails_badge_no_change">0 mV 不变</string>
+    <string name="rails_col_level">档位含义</string>
+    <string name="rails_col_stock">原厂</string>
+    <string name="rails_col_undervolt">降压后</string>
+    <string name="rails_col_delta">变化</string>
+    <string name="rails_floor_hint">下限 %1$d</string>
+    <string name="rails_chart_desc">各负载档位电压曲线</string>
+    <string name="rails_legend_stock">原厂</string>
+    <string name="rails_legend_undervolt">降压后</string>
+    <string name="rails_closed_loop_note">表内主数值为开环上限（mV）；闭环硬件运行时会在上限与下限之间动态调节。</string>
+
+    <string name="rail_ebi_title">内存接口</string>
+    <string name="rail_ebi_meaning">给 DDR 内存控制器 PHY 与高速内存接口供电，直接关系内存读写稳定性。</string>
+    <string name="rail_ebi_note">注：最低“休眠保持”档开机后由 AOP 覆写；DDR 实际工作在 LowSVS–Turbo 各档。</string>
+    <string name="rail_gfx_title">GPU 图形核心</string>
+    <string name="rail_gfx_meaning">给 Adreno GPU 渲染核心供电，直接决定游戏与图形渲染的功耗和发热。</string>
+    <string name="rail_gmxc_title">GPU 缓存存储</string>
+    <string name="rail_gmxc_meaning">给 GPU 内部高速缓存与 SRAM 存储阵列供电。</string>
+    <string name="rail_cx_title">芯片数字核心</string>
+    <string name="rail_cx_meaning">给 SoC 公共数字逻辑、互连总线及外设控制器供电。</string>
+    <string name="rail_mx_title">芯片内部存储</string>
+    <string name="rail_mx_meaning">给 SoC 内部 SRAM 缓存与存储单元供电。</string>
+    <string name="rail_mxc_title">独立存储核心</string>
+    <string name="rail_mxc_meaning">给独立高速缓存与内存相关子系统逻辑供电。</string>
+    <string name="rail_mmcx_title">显示与多媒体</string>
+    <string name="rail_mmcx_meaning">给屏幕显示合成（DPU）、相机 ISP 与视频编解码供电。</string>
+    <string name="rail_nsp1_title">AI 引擎主域</string>
+    <string name="rail_nsp1_meaning">给 Hexagon AI 处理器与相机夜景 / AI 算力供电。</string>
+    <string name="rail_nsp2_title">AI 矩阵引擎</string>
+    <string name="rail_nsp2_meaning">给 NPU 张量矩阵加速单元供电。</string>
+    <string name="rail_mss_title">蜂窝通信基带</string>
+    <string name="rail_mss_meaning">给 5G / 4G 蜂窝基带处理器与数字射频逻辑供电。</string>
+    <string name="rail_lcx_title">待机音频与传感</string>
+    <string name="rail_lcx_meaning">给熄屏待机时的音频 DSP、计步/抬手亮屏传感器与语音唤醒供电。</string>
+    <string name="rail_lmx_title">待机音频/传感缓存</string>
+    <string name="rail_lmx_meaning">给熄屏待机时音频与传感器专用内部缓存（SRAM）供电的 LDO 电源轨。</string>
+    <string name="rail_unknown_title">系统电源轨</string>
+    <string name="rail_unknown_meaning">从本机 XBL 固件表解析出的 SoC CPR 电源轨。</string>
+
+    <string name="corner_ret">休眠保持</string>
+    <string name="corner_min_svs">极低负载</string>
+    <string name="corner_low_svs">低频节能</string>
+    <string name="corner_svs">中低负载</string>
+    <string name="corner_svs_hi">中等负载</string>
+    <string name="corner_nom">标准负载</string>
+    <string name="corner_turbo">高频性能</string>
+    <string name="corner_peak">满载峰值</string>
+    <string name="corner_generic">工作档</string>
+
+    <!-- Material 3 simplified UI labels -->
+    <string name="voltage_more_desc">更多操作</string>
+    <string name="voltage_cluster_little">小核集群</string>
+    <string name="voltage_cluster_big">大核集群</string>
+    <string name="voltage_cluster_short_little">小核</string>
+    <string name="voltage_cluster_short_big">大核</string>
+    <string name="voltage_cluster_generic">核心集群 %1$d</string>
+    <string name="voltage_section_clusters">核心电压明细</string>
+    <string name="voltage_cluster_meta">%1$s–%2$s GHz · %3$d 档</string>
+    <string name="voltage_sheet_title">全频点电压明细</string>
+    <string name="voltage_col_freq">频率</string>
+    <string name="voltage_col_delta">变化</string>
+    <string name="voltage_range_mv">%1$d–%2$d mV</string>
+    <string name="voltage_max_drop">最大 %1$d mV</string>
+    <string name="rails_pill_stock">原厂 · %1$d 轨</string>
+    <string name="rails_pill_pending">已写入 · 重启生效</string>
+    <string name="rails_pill_active">已生效 · %1$d/%2$d 轨</string>
+    <string name="rails_sheet_state_stock">原厂</string>
+    <string name="rails_sheet_state_pending">重启后生效</string>
+    <string name="rails_sheet_state_active">已生效</string>
+    <string name="rails_sheet_meta_with_state">%1$s · %2$d 档 · %3$s · %4$s</string>
+    <string name="rails_no_change_short">不变</string>
+    <string name="rails_info_footer_stock">当前显示各电源轨原厂电压计划，由本机只读熔丝与当前槽位固件直算；开启降压并重启后将显示前后对比。</string>
+    <string name="rails_info_footer">系统电源轨前后对比由本机只读熔丝与当前槽位固件直算，无需提前保存基线。</string>
+    <string name="rail_ebi_short">DDR 内存控制器与高速接口</string>
+    <string name="rail_gfx_short">Adreno GPU 图形渲染核心</string>
+    <string name="rail_gmxc_short">GPU 内部高速缓存与阵列</string>
+    <string name="rail_cx_short">SoC 公共数字逻辑与总线</string>
+    <string name="rail_mx_short">SoC 内部 SRAM 缓存阵列</string>
+    <string name="rail_mxc_short">独立高速缓存与存储核心</string>
+    <string name="rail_mmcx_short">屏幕显示、相机 ISP 与编解码</string>
+    <string name="rail_nsp1_short">Hexagon NPU 与 AI 算力主域</string>
+    <string name="rail_nsp2_short">NPU 张量矩阵加速单元</string>
+    <string name="rail_mss_short">5G / 4G 蜂窝通信基带</string>
+    <string name="rail_lcx_short">熄屏音频、计步与语音唤醒</string>
+    <string name="rail_lmx_short">待机音频与传感专用缓存</string>
+    <string name="benchmark_section_plan">压测方案</string>
+    <string name="benchmark_advanced">高级参数</string>
+    <string name="benchmark_advanced_summary">%1$d 线程 · %2$s · %3$s</string>
+    <string name="benchmark_view_details">查看逐核与电压明细</string>
+    <string name="benchmark_details_title">实测详细数据</string>
+    <string name="benchmark_cores_custom">自定义 %1$d 核</string>
+    <string name="settings_section_appearance">外观</string>
+    <string name="settings_section_general">语言</string>
+    <string name="settings_section_about">关于</string>
 </resources>

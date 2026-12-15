@@ -123,4 +123,24 @@ class CdtWriteFailureTest {
         assertTrue(withBbg.basebandGuardActive)
         assertFalse(withoutBbg.basebandGuardActive)
     }
+
+    @Test
+    fun standalonePartitionSupportsBothEmptyAndStockV5Layouts() {
+        val emptyStandalone = CdtPartition(
+            bootId = "2bfd4df3-118d-425c-b528-8f701769e447",
+            disk = "empty",
+            backupStatus = "missing",
+            standalone = true,
+            layoutCanEnable = true,
+        )
+        val stockStandalone = emptyStandalone.copy(disk = "stock")
+        val unconfirmed = stockStandalone.copy(layoutCanEnable = false)
+        val alreadyEnabled = stockStandalone.copy(disk = "slt_enabled")
+
+        assertTrue(emptyStandalone.canEnableWithoutPlan)
+        assertTrue(stockStandalone.canEnableWithoutPlan)
+        assertFalse(unconfirmed.canEnableWithoutPlan)
+        assertFalse(alreadyEnabled.canEnableWithoutPlan)
+        assertTrue(alreadyEnabled.canRestore)
+    }
 }

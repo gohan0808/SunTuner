@@ -1,4 +1,7 @@
 /* Supply the platform identity on a host without Android's boot log or soc0. */
+#ifndef _GNU_SOURCE
+#define _GNU_SOURCE
+#endif
 #define _POSIX_C_SOURCE 200809L
 #include <errno.h>
 #include <fcntl.h>

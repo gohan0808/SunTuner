@@ -13,6 +13,8 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/ioctl.h>
+#include <sys/signalfd.h>
+#include <sys/stat.h>
 #include <sys/syscall.h>
 #include <time.h>
 #include <unistd.h>
@@ -78,17 +80,21 @@ static atomic_bool fp_failed;
 extern int sm8750_sgemm_kernel(long rows, long columns, long depth, float alpha,
                                const float *packed_a, const float *packed_b, float *c, long ldc);
 static bool started;
-static volatile sig_atomic_t interrupted;
 
 static uint64_t ns(clockid_t clock) {
-    struct timespec now;
-    clock_gettime(clock, &now);
-    return (uint64_t) now.tv_sec * 1000000000 + now.tv_nsec;
+    struct timespec now = {0};
+    if (clock_gettime(clock, &now) != 0) return 0;
+    return (uint64_t) now.tv_sec * 1000000000ULL + (uint64_t) now.tv_nsec;
 }
 
-static void stop_signal(int signal_number) {
-    (void) signal_number;
-    interrupted = 1;
+static bool signal_pending(int sig_fd) {
+    if (sig_fd < 0) return false;
+    struct signalfd_siginfo info;
+    ssize_t n;
+    do {
+        n = read(sig_fd, &info, sizeof(info));
+    } while (n < 0 && errno == EINTR);
+    return n == (ssize_t) sizeof(info);
 }
 
 static int open_cycles(void) {
@@ -109,7 +115,19 @@ struct perf_sample {
 };
 
 static bool read_perf(int fd, struct perf_sample *out) {
-    return fd >= 0 && read(fd, out, sizeof(*out)) == sizeof(*out);
+    if (fd < 0) return false;
+    uint8_t *dst = (uint8_t *) out;
+    size_t done = 0;
+    while (done < sizeof(*out)) {
+        ssize_t n = read(fd, dst + done, sizeof(*out) - done);
+        if (n < 0) {
+            if (errno == EINTR) continue;
+            return false;
+        }
+        if (n == 0) return false;
+        done += (size_t) n;
+    }
+    return true;
 }
 
 static uint64_t scale_perf_delta(uint64_t dc, uint64_t de, uint64_t dr) {
@@ -224,6 +242,8 @@ static void *load_core(void *arg) {
     struct perf_sample int_acc = {0}, fp_acc = {0};
     bool have_total_before = read_perf(counter, &total_before);
     uint64_t total_start = ns(CLOCK_THREAD_CPUTIME_ID);
+    uint64_t total_int_b = 0;
+    uint64_t total_fp_b = 0;
 
     while (atomic_load_explicit(&running, memory_order_relaxed)) {
         int kind = atomic_load_explicit(&active_kind, memory_order_relaxed);
@@ -235,7 +255,8 @@ static void *load_core(void *arg) {
             do {
                 run_int_batch(x, y);
                 ++b;
-                if ((b & 127) == 0 && sched_getcpu() != (int) worker->core) {
+                ++total_int_b;
+                if ((b == 1 || (total_int_b & 127) == 0) && sched_getcpu() != (int) worker->core) {
                     atomic_store(&affinity_lost, true);
                     break;
                 }
@@ -251,7 +272,8 @@ static void *load_core(void *arg) {
                     break;
                 }
                 ++b;
-                if ((b & 31) == 0 && sched_getcpu() != (int) worker->core) {
+                ++total_fp_b;
+                if ((b == 1 || (total_fp_b & 31) == 0) && sched_getcpu() != (int) worker->core) {
                     atomic_store(&affinity_lost, true);
                     break;
                 }
@@ -266,8 +288,9 @@ static void *load_core(void *arg) {
 
     worker->cpu_ns = ns(CLOCK_THREAD_CPUTIME_ID) - total_start;
     if (counter >= 0) {
-        if (ioctl(counter, PERF_EVENT_IOC_DISABLE, 0) != -1 && have_total_before && read_perf(counter, &total_after)) {
-            if (total_after.count >= total_before.count &&
+        if (ioctl(counter, PERF_EVENT_IOC_DISABLE, 0) != -1) {
+            if (have_total_before && read_perf(counter, &total_after) &&
+                total_after.count >= total_before.count &&
                 total_after.enabled >= total_before.enabled &&
                 total_after.running >= total_before.running) {
                 worker->cycles = scale_perf_delta(
@@ -336,17 +359,40 @@ static void sample_policy(unsigned policy, struct policy_sample *sample) {
     if (limit > sample->highest_limit) sample->highest_limit = limit;
 }
 
-static int wait_until(uint64_t deadline) {
-    struct pollfd input = {.fd = STDIN_FILENO, .events = POLLIN};
-    while (!interrupted) {
+static int wait_until(uint64_t deadline, int sig_fd, bool watch_stdin) {
+    struct pollfd fds[2];
+    nfds_t nfds = 0;
+    int sig_idx = -1;
+    int stdin_idx = -1;
+    if (sig_fd >= 0) {
+        sig_idx = (int) nfds;
+        fds[nfds++] = (struct pollfd){.fd = sig_fd, .events = POLLIN};
+    }
+    if (watch_stdin) {
+        stdin_idx = (int) nfds;
+        fds[nfds++] = (struct pollfd){.fd = STDIN_FILENO, .events = POLLIN};
+    }
+    while (true) {
         uint64_t current = ns(CLOCK_MONOTONIC);
         if (current >= deadline) return 0;
-        int timeout = (int) ((deadline - current + 999999) / 1000000);
-        int result = poll(&input, 1, timeout);
-        if (result > 0) return 1;
-        if (result < 0 && errno != EINTR) return -1;
+        uint64_t rem_ms = (deadline - current + 999999ULL) / 1000000ULL;
+        int timeout = rem_ms > STEP_POLL_MS ? STEP_POLL_MS : (int) rem_ms;
+        int result = poll(fds, nfds, timeout);
+        if (result > 0) {
+            if (sig_idx >= 0 && (fds[sig_idx].revents & POLLIN)) {
+                (void) signal_pending(sig_fd);
+                return 1;
+            }
+            if (stdin_idx >= 0) {
+                short rev = fds[stdin_idx].revents;
+                if (rev & (POLLERR | POLLNVAL)) return -1;
+                if (rev & (POLLIN | POLLHUP)) return 1;
+            }
+            if (sig_idx >= 0 && (fds[sig_idx].revents & (POLLERR | POLLNVAL))) return -1;
+        } else if (result < 0 && errno != EINTR) {
+            return -1;
+        }
     }
-    return 1;
 }
 
 int main(int argc, char *argv[]) {
@@ -378,11 +424,23 @@ int main(int argc, char *argv[]) {
         return 2;
     }
 
-    struct sigaction action = {.sa_handler = stop_signal};
-    sigemptyset(&action.sa_mask);
-    sigaction(SIGTERM, &action, NULL);
-    sigaction(SIGINT, &action, NULL);
-    sigaction(SIGHUP, &action, NULL);
+    sigset_t sigset;
+    sigemptyset(&sigset);
+    sigaddset(&sigset, SIGTERM);
+    sigaddset(&sigset, SIGINT);
+    sigaddset(&sigset, SIGHUP);
+    if (pthread_sigmask(SIG_BLOCK, &sigset, NULL) != 0) {
+        fprintf(stderr, "ERROR 无法初始化信号掩码\n");
+        return 1;
+    }
+    int sig_fd = signalfd(-1, &sigset, SFD_NONBLOCK | SFD_CLOEXEC);
+    if (sig_fd < 0) {
+        fprintf(stderr, "ERROR 无法初始化信号监听\n");
+        return 1;
+    }
+    struct stat stdin_st;
+    bool watch_stdin = fstat(STDIN_FILENO, &stdin_st) == 0 &&
+                       (S_ISFIFO(stdin_st.st_mode) || S_ISSOCK(stdin_st.st_mode));
 
     struct worker workers[MAX_THREADS] = {0};
     unsigned created = 0;
@@ -414,16 +472,17 @@ int main(int argc, char *argv[]) {
             valid = false;
         }
     }
+    bool canceled = signal_pending(sig_fd);
     int cur_kind = (workload == WORKLOAD_FP) ? WORKLOAD_FP : WORKLOAD_INT;
     atomic_store_explicit(&active_kind, cur_kind, memory_order_relaxed);
-    if (!valid || interrupted) atomic_store(&running, false);
+    if (!valid || canceled) atomic_store(&running, false);
     uint64_t begin = ns(CLOCK_MONOTONIC);
     started = true;
     pthread_cond_broadcast(&changed);
     pthread_mutex_unlock(&gate);
 
     const char *pvc_ready = getenv("SM8750_PVC_READY_FILE");
-    if (valid) {
+    if (valid && !canceled) {
         printf("RUNNING\n");
         fflush(stdout);
         if (pvc_ready && *pvc_ready) {
@@ -431,11 +490,11 @@ int main(int argc, char *argv[]) {
             if (rf) fclose(rf);
         }
     }
-    bool canceled = interrupted != 0;
+    bool reported_affinity = false;
     uint64_t int_wall_ns = 0, fp_wall_ns = 0, phase_begin = begin;
     unsigned load_steps = (unsigned) seconds * (1000 / STEP_POLL_MS);
     for (unsigned step = 1; valid && !canceled && step <= load_steps; ++step) {
-        int result = wait_until(begin + step * half_second);
+        int result = wait_until(begin + step * half_second, sig_fd, watch_stdin);
         uint64_t now = ns(CLOCK_MONOTONIC);
         if (cur_kind == WORKLOAD_INT) int_wall_ns += (now - phase_begin);
         else fp_wall_ns += (now - phase_begin);
@@ -447,7 +506,10 @@ int main(int argc, char *argv[]) {
         }
         if (atomic_load(&affinity_lost)) {
             valid = false;
-            fprintf(stderr, "ERROR 压测线程离开了指定核心\n");
+            if (!reported_affinity) {
+                fprintf(stderr, "ERROR 压测线程离开了指定核心\n");
+                reported_affinity = true;
+            }
         }
         if (!valid || canceled || atomic_load(&fp_failed)) break;
         if (workload == WORKLOAD_MIXED && step < load_steps) {
@@ -471,6 +533,9 @@ int main(int argc, char *argv[]) {
     }
     atomic_store_explicit(&running, false, memory_order_relaxed);
     if (pvc_ready && *pvc_ready) unlink(pvc_ready);
+    for (unsigned i = 0; i < created; ++i) pthread_join(workers[i].thread, NULL);
+    close(sig_fd);
+
     uint64_t end_wall = ns(CLOCK_MONOTONIC);
     if (end_wall > phase_begin) {
         if (cur_kind == WORKLOAD_INT) int_wall_ns += (end_wall - phase_begin);
@@ -483,8 +548,10 @@ int main(int argc, char *argv[]) {
             valid = false;
         }
     }
-    for (unsigned i = 0; i < created; ++i) pthread_join(workers[i].thread, NULL);
-    if (atomic_load(&affinity_lost)) valid = false;
+    if (atomic_load(&affinity_lost)) {
+        if (!reported_affinity) fprintf(stderr, "ERROR 压测线程离开了指定核心\n");
+        valid = false;
+    }
     if (atomic_load(&fp_failed)) {
         fprintf(stderr, "ERROR OpenBLAS 矩阵乘法结果校验失败\n");
         valid = false;
@@ -509,8 +576,14 @@ int main(int argc, char *argv[]) {
     }
 
     const char *summary_path = getenv("SM8750_SUMMARY_FILE");
-    FILE *summary_file = (summary_path && *summary_path) ? fopen(summary_path, "w") : NULL;
+    bool want_summary = summary_path && *summary_path;
+    FILE *summary_file = want_summary ? fopen(summary_path, "w") : NULL;
+    if (want_summary && !summary_file) {
+        fprintf(stderr, "ERROR 无法写入烤机汇总文件\n");
+        return 1;
+    }
     FILE *streams[2] = {stdout, summary_file};
+    bool write_ok = true;
     for (int s = 0; s < 2; ++s) {
         FILE *out = streams[s];
         if (!out) continue;
@@ -552,9 +625,15 @@ int main(int argc, char *argv[]) {
                         after[i][j].ticks - before[i][j].ticks);
             }
         }
+        if (ferror(out)) write_ok = false;
     }
-    if (summary_file) fclose(summary_file);
-    fflush(stdout);
+    if (summary_file && fclose(summary_file) != 0) write_ok = false;
+    if (fflush(stdout) != 0) write_ok = false;
+    if (!write_ok) {
+        if (want_summary) unlink(summary_path);
+        fprintf(stderr, "ERROR 烤机汇总输出失败\n");
+        return 1;
+    }
     puts("DONE");
     return 0;
 }

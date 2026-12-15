@@ -30,14 +30,15 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.res.painterResource
-import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import io.washy.sm8750.tuner.PlanState
 import io.washy.sm8750.tuner.R
 import java.util.Locale
 
@@ -65,7 +66,7 @@ internal fun listSegmentShape(index: Int, count: Int): RoundedCornerShape {
     return RoundedCornerShape(top, top, bottom, bottom)
 }
 
-internal enum class TunerSymbol { REFRESH, SHIELD, MORE, DOWN, NEXT, PLAY, DOWNLOAD, ALERT, CHIP, DISPLAY }
+internal enum class TunerSymbol { REFRESH, SHIELD, MORE, DOWN, UP, NEXT, PLAY, DOWNLOAD, ALERT, CHIP, DISPLAY }
 
 @Composable
 internal fun TonalAction(
@@ -121,6 +122,7 @@ internal fun SymbolIcon(symbol: TunerSymbol, modifier: Modifier = Modifier, colo
             }
             TunerSymbol.MORE -> listOf(.23f, .50f, .77f).forEach { drawCircle(color, width * .68f, point(.5f, it)) }
             TunerSymbol.DOWN -> line(listOf(point(.28f, .4f), point(.50f, .63f), point(.72f, .4f)))
+            TunerSymbol.UP -> line(listOf(point(.28f, .60f), point(.50f, .37f), point(.72f, .60f)))
             TunerSymbol.NEXT -> line(listOf(point(.38f, .28f), point(.62f, .50f), point(.38f, .72f)))
             TunerSymbol.PLAY -> line(listOf(point(.29f, .17f), point(.83f, .50f), point(.29f, .83f)), closed = true, filled = true)
             TunerSymbol.DOWNLOAD -> {
@@ -184,24 +186,22 @@ internal fun StatusPill(text: String, tone: Tone, modifier: Modifier = Modifier)
 }
 
 @Composable
-internal fun SectionHeader(
+internal fun GroupSectionLabel(
     title: String,
-    subtitle: String? = null,
-    trailing: (@Composable () -> Unit)? = null,
+    modifier: Modifier = Modifier,
 ) {
-    Row(
-        Modifier.fillMaxWidth().padding(horizontal = 2.dp, vertical = 2.dp),
-        horizontalArrangement = Arrangement.SpaceBetween,
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            Text(title, style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold))
-            if (subtitle != null) {
-                Text(subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            }
-        }
-        if (trailing != null) trailing()
-    }
+    Text(
+        text = title,
+        modifier = modifier.padding(start = 4.dp, top = 6.dp, bottom = 4.dp),
+        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+        color = MaterialTheme.colorScheme.primary,
+    )
+}
+
+@Composable
+internal fun containerHeightFraction(fraction: Float, fallback: Dp = 480.dp): Dp {
+    val heightPx = LocalWindowInfo.current.containerSize.height
+    return if (heightPx > 0) with(LocalDensity.current) { (heightPx * fraction).toDp() } else fallback
 }
 
 @Composable
@@ -255,15 +255,6 @@ internal fun MetricTile(
             }
         }
     }
-}
-
-@Composable
-internal fun planStateTag(state: PlanState): Pair<String, Tone> = when (state) {
-    PlanState.STOCK_UNMODIFIED -> stringResource(R.string.plan_state_stock) to Tone.NEUTRAL
-    PlanState.CDT_WRITTEN -> stringResource(R.string.plan_state_written) to Tone.POSITIVE
-    PlanState.CDT_RECOVERY_REQUIRED -> stringResource(R.string.plan_state_recovery_required) to Tone.DANGER
-    PlanState.EXTERNAL_RUNTIME -> stringResource(R.string.plan_state_external_runtime) to Tone.DANGER
-    PlanState.CORRUPT_CDT -> stringResource(R.string.plan_state_corrupt) to Tone.DANGER
 }
 
 internal fun decimal(value: Double, digits: Int = 1): String = String.format(Locale.ROOT, "%.${digits}f", value)

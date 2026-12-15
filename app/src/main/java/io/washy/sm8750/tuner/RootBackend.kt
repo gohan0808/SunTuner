@@ -17,7 +17,9 @@ import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.runInterruptible
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.job
 import kotlinx.coroutines.withContext
 
 internal class LoadControl {
@@ -37,6 +39,9 @@ internal class LoadControl {
     }
 
     @Synchronized
+    fun isStopped(): Boolean = stopRequested
+
+    @Synchronized
     fun detach() {
         stdin = null
     }
@@ -47,90 +52,6 @@ internal class LoadControl {
         runCatching { stream.close() }
         stdin = null
     }
-}
-
-internal class MissingCdtBackupException(message: String) : IllegalStateException(message)
-internal enum class CdtOutcome { VERIFIED, UNCHANGED, ROLLED_BACK, UNKNOWN }
-
-internal data class CdtPartition(
-    val bootId: String,
-    val disk: String,
-    val backupStatus: String,
-    val standalone: Boolean = false,
-    val layoutCanEnable: Boolean = false,
-    val pendingReboot: Boolean = false,
-) {
-    val state: PlanState?
-        get() = when {
-            disk == "legacy_v6" || backupStatus == "mismatch" -> PlanState.CDT_RECOVERY_REQUIRED
-            disk == "corrupt" || backupStatus == "invalid" -> PlanState.CORRUPT_CDT
-            disk == "slt_enabled" -> PlanState.CDT_WRITTEN
-            disk == "empty" || disk == "stock" -> PlanState.STOCK_UNMODIFIED
-            else -> null
-        }
-
-    val canRestore: Boolean
-        get() = disk in setOf("slt_enabled", "legacy_v6") || backupStatus in setOf("match", "enabled_match", "mismatch")
-
-    val canEnableWithoutPlan: Boolean
-        get() = standalone && disk == "empty" && layoutCanEnable && state == PlanState.STOCK_UNMODIFIED
-}
-
-internal enum class CdtWriteFailureReason(@param:StringRes val messageRes: Int) {
-    BASEBAND_GUARD(R.string.cdt_write_blocked_bbg),
-    OPERATION_NOT_PERMITTED(R.string.cdt_write_blocked_eperm),
-    READ_ONLY(R.string.cdt_write_blocked_ro),
-    PERMISSION_DENIED(R.string.cdt_write_blocked_eacces),
-    GENERIC(R.string.cdt_write_blocked_generic),
-}
-
-internal data class CdtWriteFailureGuidance(
-    val reason: CdtWriteFailureReason,
-    val canExportBuiltCdt: Boolean,
-    val bootId: String?,
-)
-
-internal data class CdtOperationResult(
-    val outcome: CdtOutcome,
-    val partitionChanged: Boolean,
-    val partition: CdtPartition?,
-    val plan: DevicePlan?,
-    val message: String?,
-    val logSaved: Boolean,
-    val writeFailure: CdtWriteFailureGuidance? = null,
-)
-
-private val WriteErrnoPattern = Regex("""\berrno=(\d+)\b""")
-
-internal fun analyzeCdtWriteFailure(
-    action: String,
-    outcome: CdtOutcome,
-    output: String,
-    partition: CdtPartition?,
-): CdtWriteFailureGuidance? {
-    if (action != "cdt_enable" && action != "cdt_restore") return null
-    if (outcome != CdtOutcome.UNCHANGED && outcome != CdtOutcome.ROLLED_BACK) return null
-    val lines = output.lineSequence().toList()
-    if (lines.none { it == "CDT_STEP=write_target" }) return null
-
-    val errno = lines.firstOrNull { it.startsWith("CDT_STEP=target_write_error ") }
-        ?.let { WriteErrnoPattern.find(it)?.groupValues?.get(1)?.toIntOrNull() }
-    val activeLsm = lines.firstOrNull { it.startsWith("CDT_ACTIVE_LSM=") }
-        ?.substringAfter('=')
-        ?.split(',')
-        ?.map(String::trim)
-        .orEmpty()
-    val hasBasebandGuard = activeLsm.any { it.equals("baseband_guard", ignoreCase = true) }
-    val blockdevReadOnly = lines.any { it == "CDT_BLOCKDEV_RO=1" }
-    val reason = when {
-        hasBasebandGuard -> CdtWriteFailureReason.BASEBAND_GUARD
-        errno == 1 -> CdtWriteFailureReason.OPERATION_NOT_PERMITTED
-        errno == 30 || blockdevReadOnly -> CdtWriteFailureReason.READ_ONLY
-        errno == 13 -> CdtWriteFailureReason.PERMISSION_DENIED
-        else -> CdtWriteFailureReason.GENERIC
-    }
-    val canExportBuiltCdt = action == "cdt_enable" && partition?.state == PlanState.STOCK_UNMODIFIED
-    return CdtWriteFailureGuidance(reason, canExportBuiltCdt, partition?.bootId)
 }
 
 private class CdtCommandTrace(val output: String, val exitCode: Int?, val failure: Exception?) {
@@ -178,6 +99,8 @@ internal class RootBackend(private val context: Context) {
     }
 
     suspend fun read(): DevicePlan = parsePlan(command(listOf("read")), context)
+
+    suspend fun readCprRails(): CprRailOverview = parseCprRailOverview(command(listOf("cpr_rails")))
 
     suspend fun readBenchmarkDevice(): BenchmarkDevice =
         parseBenchmarkDevice(command(listOf("read_frequencies")), context)
@@ -294,8 +217,12 @@ internal class RootBackend(private val context: Context) {
     }
 
     private suspend fun readDiagnosticFile(bootId: String, name: String, slot: String, destination: File) =
-        runInterruptible(Dispatchers.IO) {
+        withContext(Dispatchers.IO) {
+            coroutineContext.ensureActive()
             val process = startRootCommand(listOf("diagnostic_file", bootId, name, slot), destination)
+            val cancelHandle = coroutineContext.job.invokeOnCompletion { cause ->
+                if (cause != null) process.destroy()
+            }
             try {
                 process.outputStream.close()
                 val report = process.errorStream.bufferedReader().use { it.readText() }
@@ -308,18 +235,27 @@ internal class RootBackend(private val context: Context) {
                     ?.removePrefix("SIZE ")?.toLongOrNull()
                 check(size != null && size > 0 && destination.length() == size) { str(R.string.error_incomplete_file) }
             } finally {
+                cancelHandle.dispose()
                 process.destroy()
             }
         }
 
-    suspend fun enableCdt(bootId: String): CdtOperationResult =
-        cdtCommand(listOf("cdt_enable", bootId))
+    suspend fun enableCdt(bootId: String, readVoltagePlan: Boolean = true): CdtOperationResult =
+        cdtCommand(listOf("cdt_enable", bootId), readVoltagePlan)
 
-    suspend fun restoreCdt(bootId: String, fallbackClean: Boolean, source: Uri?): CdtOperationResult =
+    suspend fun restoreCdt(
+        bootId: String,
+        fallbackClean: Boolean,
+        source: Uri?,
+        readVoltagePlan: Boolean = true,
+    ): CdtOperationResult =
         withContext(Dispatchers.IO) {
             val args = listOf("cdt_restore", bootId)
             if (source == null) {
-                return@withContext cdtCommand(if (fallbackClean) args + "--fallback-clean" else args)
+                return@withContext cdtCommand(
+                    if (fallbackClean) args + "--fallback-clean" else args,
+                    readVoltagePlan,
+                )
             }
 
             val staged = File.createTempFile("cdt-restore-", ".img", context.cacheDir)
@@ -339,7 +275,7 @@ internal class RootBackend(private val context: Context) {
                         }
                     }
                 }
-                cdtCommand(args + listOf("--from-file", staged.path))
+                cdtCommand(args + listOf("--from-file", staged.path), readVoltagePlan)
             } finally {
                 staged.delete()
             }
@@ -348,13 +284,19 @@ internal class RootBackend(private val context: Context) {
     suspend fun readCdtPartition(): CdtPartition =
         parsePartition(traceCommand(listOf("cdt_status"), StringBuilder()))
 
-    suspend fun retryCdtRecovery(appendFailureLog: Boolean) = withContext(Dispatchers.IO) {
+    suspend fun retryCdtRecovery(appendFailureLog: Boolean) = withContext(NonCancellable + Dispatchers.IO) {
         val log = StringBuilder()
         val recovery = traceCommand(listOf("cdt_recover"), log)
-        if (appendFailureLog || recovery.hasMarker("CDT_RECOVERY_BEGIN")) {
+        val recoveryStarted = recovery.hasMarker("CDT_RECOVERY_BEGIN")
+        if (appendFailureLog || recoveryStarted) {
             saveCdtFailureLog(readCdtFailureLog().orEmpty() + log)
         }
-        recovery.failure?.let { throw it }
+        recovery.failure?.let { err ->
+            if (recoveryStarted) {
+                throw CdtRecoveryPendingException(err.message ?: str(R.string.backend_err_cdt_recovery_failed), err)
+            }
+            throw err
+        }
         recovery.field("CDT_RECOVERY")
     }
 
@@ -365,12 +307,14 @@ internal class RootBackend(private val context: Context) {
             disk = requireNotNull(trace.field("CDT_DISK")),
             backupStatus = requireNotNull(trace.field("CDT_BACKUP_STATUS")),
             standalone = trace.field("CDT_STANDALONE") == "1",
-            layoutCanEnable = trace.field("CDT_EMPTY_CAN_ENABLE") == "1",
+            layoutCanEnable = trace.field("CDT_LAYOUT_CAN_ENABLE") == "1" ||
+                trace.field("CDT_EMPTY_CAN_ENABLE") == "1",
             pendingReboot = trace.field("CDT_PENDING_REBOOT") == "1",
         )
     }
 
-    private suspend fun cdtCommand(args: List<String>): CdtOperationResult = withContext(Dispatchers.IO) {
+    private suspend fun cdtCommand(args: List<String>, readVoltagePlan: Boolean): CdtOperationResult =
+        withContext(NonCancellable + Dispatchers.IO) {
         val log = StringBuilder()
         log.appendLine("SunTuner CDT operation log v2")
         log.appendLine("START_UTC=${Instant.now()}")
@@ -412,12 +356,13 @@ internal class RootBackend(private val context: Context) {
         val partition = if (outcome == CdtOutcome.UNKNOWN) null else reportOrNull(log) {
             parsePartition(traceCommand(listOf("cdt_status"), log))
         }
-        val plan = if (partition == null) null else reportOrNull(log) {
+        val shouldReadPlan = readVoltagePlan && partition != null && !partition.standalone
+        val plan = if (!shouldReadPlan) null else reportOrNull(log) {
             val report = traceCommand(listOf("read"), log)
             report.failure?.let { throw it }
             parsePlan(report.output, context)
         }
-        val reportMissing = plan == null && partition?.standalone != true
+        val reportMissing = shouldReadPlan && plan == null
         val writeFailure = analyzeCdtWriteFailure(args.firstOrNull().orEmpty(), outcome, operation.output, partition)
         val message = when {
             writeFailure != null && writeFailure.canExportBuiltCdt ->
@@ -549,7 +494,14 @@ internal class RootBackend(private val context: Context) {
         onLine: (String) -> Unit = {},
         onExit: (Int) -> Unit = {},
     ): String = withContext(Dispatchers.IO) {
+        coroutineContext.ensureActive()
         val process = startRootCommand(args)
+        val cancelHandle = coroutineContext.job.invokeOnCompletion { cause ->
+            if (cause != null) {
+                control?.stop()
+                process.destroy()
+            }
+        }
         try {
             if (control == null) process.outputStream.close() else control.attach(process.outputStream)
             val output = process.inputStream.bufferedReader().use { reader ->
@@ -578,8 +530,10 @@ internal class RootBackend(private val context: Context) {
             }
             output
         } finally {
+            cancelHandle.dispose()
             control?.detach()
             runCatching { process.outputStream.close() }
+            if (process.isAlive) process.destroy()
         }
     }
 
@@ -596,11 +550,3 @@ internal class RootBackend(private val context: Context) {
 
     private fun shellQuote(value: String) = "'" + value.replace("'", "'\\''") + "'"
 }
-
-internal enum class CdtImageExportKind { BACKUP, BUILT_ENABLED }
-
-internal data class CdtBackupResult(
-    val displayName: String?,
-    val sha256: String,
-    val kind: CdtImageExportKind = CdtImageExportKind.BACKUP,
-)

@@ -38,7 +38,6 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
@@ -107,7 +106,7 @@ internal fun CrashLogScreen(
             val bootReasonLabel = stringResource(R.string.crash_source_boot_reason)
             LazyColumn(
                 contentPadding = PaddingValues(horizontal = 20.dp, vertical = 10.dp),
-                verticalArrangement = Arrangement.spacedBy(4.dp),
+                verticalArrangement = Arrangement.spacedBy(3.dp),
             ) {
                 itemsIndexed(state.entries, key = { _, entry -> entry.id }) { index, entry ->
                     Surface(
@@ -154,7 +153,7 @@ internal fun CrashLogScreen(
         ) {
             CrashLogDetail(
                 selected,
-                Modifier.heightIn(max = (LocalConfiguration.current.screenHeightDp * 0.56f).dp),
+                Modifier.heightIn(max = containerHeightFraction(0.56f)),
             )
             Row(
                 Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 12.dp),

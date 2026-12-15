@@ -33,16 +33,17 @@ static void clear_locks(void)
 
 static int add_lock(unsigned int index, unsigned int khz)
 {
-	unsigned int core = index ? 6 : 0;
-	struct cpufreq_policy *policy;
+	unsigned int first = index ? 6 : 0;
+	unsigned int last = index ? 7 : 5;
+	unsigned int core;
+	struct cpufreq_policy *policy = NULL;
 	int rc;
 
 	if (!khz)
 		return 0;
 
-	policy = cpufreq_cpu_get(core);
-	if (!policy && index == 1)
-		policy = cpufreq_cpu_get(7);
+	for (core = first; core <= last && !policy; core++)
+		policy = cpufreq_cpu_get(core);
 	if (!policy)
 		return -ENODEV;
 

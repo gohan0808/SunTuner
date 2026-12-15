@@ -147,9 +147,10 @@ internal fun parseCrashLogs(
         cpu = current.cpu ?: archived?.cpu,
         detail = current.detail ?: archived?.detail ?: reason?.take(240),
         bootId = boot,
-        evidence = archived?.evidence.orEmpty() +
-            kernels.filter { it.id == kernel?.id }.flatMap { it.evidence } +
-            listOfNotNull(reason?.let { CrashEvidence(CRASH_SOURCE_BOOT_REASON, bootLines.filter(String::isNotBlank).joinToString("\n")) }),
+        evidence = (archived?.evidence.orEmpty() +
+            kernels.flatMap { it.evidence } +
+            listOfNotNull(reason?.let { CrashEvidence(CRASH_SOURCE_BOOT_REASON, bootLines.filter(String::isNotBlank).joinToString("\n")) }))
+            .distinctBy { it.label },
     )
     val entries = (archive.filterNot { it.id == latest.id } + latest)
         .sortedByDescending { it.time }.take(CRASH_LOG_LIMIT)

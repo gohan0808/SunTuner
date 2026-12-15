@@ -16,84 +16,6 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-internal enum class Operation {
-    READING, EXPORTING_DIAGNOSTICS, WRITING_CDT, BACKUP_CDT, EXPORTING_CDT, REBOOTING, LOADING,
-}
-
-internal enum class RebootPrompt { ENABLED_CDT, RESTORED_CDT }
-
-internal data class CorePreset(@param:StringRes val labelRes: Int, val cores: Set<Int>)
-
-internal val CORE_PRESETS = listOf(
-    CorePreset(R.string.core_preset_all, (0..7).toSet()),
-    CorePreset(R.string.core_preset_big, setOf(6, 7)),
-    CorePreset(R.string.core_preset_little, (0..5).toSet()),
-    CorePreset(R.string.core_preset_cpu6, setOf(6)),
-)
-
-internal val BENCHMARK_DURATIONS_SECONDS = listOf(15, 30, 60)
-
-internal data class ScreenState(
-    val plan: DevicePlan? = null,
-    val benchmarkDevice: BenchmarkDevice? = null,
-    val cdtPartition: CdtPartition? = null,
-    val cdtUncertain: Boolean = false,
-    val operation: Operation? = null,
-    val status: String? = null,
-    val loadPhaseElapsedSec: Int = 0,
-    val loadStopping: Boolean = false,
-    val error: String? = null,
-    val cdtFailureFeedback: Boolean = false,
-    val hasCdtFailureLog: Boolean = false,
-    val cdtLogExportComplete: Boolean = false,
-    val cdtWriteFailurePrompt: CdtWriteFailureGuidance? = null,
-    val cdtBuiltExportBootId: String? = null,
-    val compatibilityReport: CompatibilityReport? = null,
-    val diagnosticMissingFiles: Int? = null,
-    val cdtBackupResult: CdtBackupResult? = null,
-    val rebootPrompt: RebootPrompt? = null,
-    val pendingRestoreNoBackup: Boolean = false,
-    val cores: Set<Int> = (0..7).toSet(),
-    val threads: String = "8",
-    val durationSeconds: Int = BENCHMARK_DURATIONS_SECONDS.first(),
-    val frequencyMode: FrequencyMode = FrequencyMode.MAX,
-    val workload: WorkloadKind = WorkloadKind.FP,
-    val fixedFrequencies: Map<Int, Int> = emptyMap(),
-    val lastRun: LoadRun? = null,
-) {
-    val cdtEnableBootId: String?
-        get() = when {
-            cdtUncertain -> null
-            cdtPartition?.standalone == true -> cdtPartition.takeIf { it.canEnableWithoutPlan }?.bootId
-            else -> plan?.takeIf { it.state == PlanState.STOCK_UNMODIFIED && it.cdtFlashSupported }?.bootId
-        }
-
-    val benchmarkOnline: Set<Int> get() = benchmarkDevice?.online ?: plan?.online.orEmpty()
-    val benchmarkFrequencies: Map<Int, List<Int>>
-        get() = benchmarkDevice?.frequencies ?: plan?.current.orEmpty().frequenciesByDomain()
-
-    val config: LoadConfig?
-        get() {
-            if (frequencyMode == FrequencyMode.FIXED && benchmarkDevice?.fixedSupported == false) return null
-            val threadCount = threads.toIntOrNull() ?: return null
-            val domains = cores.map(::domainFor).toSet()
-            val targets = if (frequencyMode == FrequencyMode.FIXED) domains.mapNotNull { domain ->
-                val frequencies = benchmarkFrequencies[domain].orEmpty()
-                val selected = fixedFrequencies[domain]?.takeIf { it in frequencies }
-                    ?: frequencies.maxOrNull()
-                selected?.let { domain to it }
-            }.toMap() else emptyMap()
-            return LoadConfig(cores, threadCount, durationSeconds, frequencyMode, targets, workload).takeIf { it.valid }
-        }
-}
-
-internal data class CrashLogState(
-    val entries: List<CrashEntry> = emptyList(),
-    val busy: Boolean = false,
-    val error: String? = null,
-    val notice: String? = null,
-)
-
 internal class TunerViewModel(app: Application) : AndroidViewModel(app) {
     private val backend = RootBackend(app)
     private val isSm8850 = Build.VERSION.SDK_INT >= 31 &&
@@ -104,6 +26,8 @@ internal class TunerViewModel(app: Application) : AndroidViewModel(app) {
     private val crashLogStore = CrashLogStore(app)
     private val _crashLogState = MutableStateFlow(CrashLogState())
     val crashLogState = _crashLogState.asStateFlow()
+    private val _cprRailState = MutableStateFlow(CprRailUiState())
+    val cprRailState = _cprRailState.asStateFlow()
     private val thermal = app.getSystemService(PowerManager::class.java)
     private val _state = MutableStateFlow(ScreenState(hasCdtFailureLog = backend.hasCdtFailureLog))
     val state = _state.asStateFlow()
@@ -115,6 +39,25 @@ internal class TunerViewModel(app: Application) : AndroidViewModel(app) {
     init {
         // The legacy refresh loads PJZ110-specific probe modules.
         if (usesSysfsFrequencies || Build.MODEL.equals("PJZ110", ignoreCase = true)) refresh()
+    }
+
+    fun refreshCprRails() {
+        if (_cprRailState.value.loading) return
+        _cprRailState.update { it.copy(loading = true, error = null) }
+        viewModelScope.launch {
+            try {
+                val overview = backend.readCprRails()
+                _cprRailState.update { it.copy(overview = overview, error = null) }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                _cprRailState.update {
+                    it.copy(error = e.message?.take(220) ?: str(R.string.error_operation_failed))
+                }
+            } finally {
+                _cprRailState.update { it.copy(loading = false) }
+            }
+        }
     }
 
     fun refreshCrashLogs() = updateCrashLogs(R.string.crash_err_refresh) {
@@ -218,7 +161,9 @@ internal class TunerViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    fun refresh() = launchOperation(Operation.READING, str(R.string.status_reading)) {
+    fun refresh() {
+        refreshCprRails()
+        launchOperation(Operation.READING, str(R.string.status_reading)) {
         val wasUncertain = _state.value.cdtUncertain
         val recovery = try {
             val recovered = backend.retryCdtRecovery(appendFailureLog = wasUncertain)
@@ -233,6 +178,11 @@ internal class TunerViewModel(app: Application) : AndroidViewModel(app) {
             })
         } catch (e: CancellationException) {
             throw e
+        } catch (e: CdtRecoveryPendingException) {
+            _state.update {
+                it.copy(cdtPartition = null, cdtUncertain = true, hasCdtFailureLog = backend.hasCdtFailureLog)
+            }
+            Result.failure(e)
         } catch (e: Exception) {
             _state.update { it.copy(cdtPartition = null, hasCdtFailureLog = backend.hasCdtFailureLog) }
             Result.failure(e)
@@ -279,6 +229,7 @@ internal class TunerViewModel(app: Application) : AndroidViewModel(app) {
             if (recoveryMessage == null) throw e
             throw IllegalStateException(str(R.string.cdt_recovered_plan_failed, recoveryMessage), e)
         }
+        }
     }
 
     fun checkCompatibility() = launchOperation(Operation.EXPORTING_DIAGNOSTICS, str(R.string.status_checking_compat)) {
@@ -307,9 +258,13 @@ internal class TunerViewModel(app: Application) : AndroidViewModel(app) {
 
     fun dismissCdtLogExportResult() = _state.update { it.copy(cdtLogExportComplete = false) }
 
-    fun backupCdt(destination: Uri) = launchOperation(Operation.BACKUP_CDT, str(R.string.status_backing_up_cdt)) {
-        val result = backend.backupCdt(destination)
-        _state.update { it.copy(cdtBackupResult = result) }
+    fun backupCdt(destination: Uri) {
+        val current = _state.value
+        if (current.cdtUncertain || (current.cdtPartition == null && current.plan == null)) return
+        launchOperation(Operation.BACKUP_CDT, str(R.string.status_backing_up_cdt)) {
+            val result = backend.backupCdt(destination)
+            _state.update { it.copy(cdtBackupResult = result) }
+        }
     }
 
     fun dismissCdtBackupResult() = _state.update { it.copy(cdtBackupResult = null) }
@@ -325,9 +280,11 @@ internal class TunerViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun enableCdt() {
-        val bootId = _state.value.cdtEnableBootId ?: return
+        val current = _state.value
+        val bootId = current.cdtEnableBootId ?: return
+        val readPlan = current.benchmarkDevice?.voltagePlanSupported != false && current.cdtPartition?.standalone != true
         launchOperation(Operation.WRITING_CDT, str(R.string.status_enabling_cdt)) {
-            applyCdtResult(backend.enableCdt(bootId), RebootPrompt.ENABLED_CDT)
+            applyCdtResult(backend.enableCdt(bootId, readVoltagePlan = readPlan), RebootPrompt.ENABLED_CDT)
         }
     }
 
@@ -337,12 +294,16 @@ internal class TunerViewModel(app: Application) : AndroidViewModel(app) {
         val plan = state.plan
         val partition = state.cdtPartition
         val bootId = partition?.bootId ?: plan?.bootId ?: return
-        if (partition?.canRestore != true && plan?.cdtDisk != "slt_enabled" &&
+        if (source == null && partition?.canRestore != true && plan?.cdtDisk != "slt_enabled" &&
             plan?.hasCdtBackup != true && plan?.state != PlanState.EXTERNAL_RUNTIME) return
+        val readPlan = state.benchmarkDevice?.voltagePlanSupported != false && partition?.standalone != true
         _state.update { it.copy(pendingRestoreNoBackup = false) }
         launchOperation(Operation.WRITING_CDT, str(R.string.status_restoring_cdt)) {
             try {
-                applyCdtResult(backend.restoreCdt(bootId, fallbackClean, source), RebootPrompt.RESTORED_CDT)
+                applyCdtResult(
+                    backend.restoreCdt(bootId, fallbackClean, source, readVoltagePlan = readPlan),
+                    RebootPrompt.RESTORED_CDT,
+                )
             } catch (e: MissingCdtBackupException) {
                 if (usesSysfsFrequencies) throw IllegalStateException(str(R.string.error_no_full_backup), e)
                 _state.update { it.copy(pendingRestoreNoBackup = true) }
@@ -437,7 +398,14 @@ internal class TunerViewModel(app: Application) : AndroidViewModel(app) {
 
         suspend fun verifyInputs() {
             if (snapshot.benchmarkDevice != null) {
-                check(backend.readBenchmarkDevice() == cpu) { str(R.string.error_device_state_changed) }
+                val current = backend.readBenchmarkDevice()
+                val activeDomains = config.cores.map(::domainFor).toSet()
+                check(
+                    current.bootId == cpu.bootId &&
+                        current.online.containsAll(config.cores) &&
+                        activeDomains.all { current.frequencies[it] == cpu.frequencies[it] } &&
+                        (config.mode != FrequencyMode.FIXED || current.fixedSupported == cpu.fixedSupported),
+                ) { str(R.string.error_device_state_changed) }
             }
             if (plan != null && !isSm8845) {
                 val current = backend.read()
@@ -453,6 +421,7 @@ internal class TunerViewModel(app: Application) : AndroidViewModel(app) {
             control = session
             try {
                 verifyInputs()
+                if (session.isStopped()) return@launchOperation
                 val thermalStart = thermal?.currentThermalStatus
                 val stats = runTimedLoad(cpu, config, session, allowExtraFrequencies = snapshot.benchmarkDevice != null)
                     ?: return@launchOperation
@@ -495,7 +464,8 @@ internal class TunerViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     override fun onCleared() {
-        control?.stop()
+        val active = control ?: return
+        Thread { active.stop() }.start()
     }
 
     private fun updatePlan(plan: DevicePlan) = _state.update {

@@ -2,12 +2,13 @@ package io.washy.sm8750.tuner.ui
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -17,7 +18,6 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -58,66 +58,84 @@ internal fun SettingsScreen(
     Column(modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
         ScreenHeading(stringResource(R.string.settings_title))
         Column(
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 12.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
-            Surface(
-                modifier = Modifier.fillMaxWidth(),
-                shape = MaterialTheme.shapes.large,
-                color = MaterialTheme.colorScheme.surfaceContainer,
-            ) {
-                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(stringResource(R.string.settings_theme_mode), style = MaterialTheme.typography.titleMedium)
-                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        for (option in ThemeMode.entries) {
-                            FilterChip(
-                                selected = option == themeMode,
-                                onClick = { onThemeModeChange(option) },
-                                label = { Text(stringResource(option.labelRes)) },
-                            )
+            Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                GroupSectionLabel(stringResource(R.string.settings_section_appearance))
+                Surface(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = listSegmentShape(0, 2),
+                    color = MaterialTheme.colorScheme.surfaceContainer,
+                ) {
+                    Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text(stringResource(R.string.settings_theme_mode), style = MaterialTheme.typography.titleSmall)
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            for (option in ThemeMode.entries) {
+                                FilterChip(
+                                    selected = option == themeMode,
+                                    onClick = { onThemeModeChange(option) },
+                                    label = { Text(stringResource(option.labelRes)) },
+                                )
+                            }
                         }
                     }
-                    Text(stringResource(R.string.settings_accent_color), style = MaterialTheme.typography.titleMedium)
-                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        for (option in ThemeAccent.entries) {
-                            FilterChip(
-                                selected = option == accent,
-                                onClick = { onAccentChange(option) },
-                                label = { Text(stringResource(option.labelRes)) },
-                                leadingIcon = {
-                                    Box(Modifier.size(14.dp).background(option.swatch(dark), CircleShape))
-                                },
-                            )
+                }
+                Surface(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = listSegmentShape(1, 2),
+                    color = MaterialTheme.colorScheme.surfaceContainer,
+                ) {
+                    Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text(stringResource(R.string.settings_accent_color), style = MaterialTheme.typography.titleSmall)
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            for (option in ThemeAccent.entries) {
+                                FilterChip(
+                                    selected = option == accent,
+                                    onClick = { onAccentChange(option) },
+                                    label = { Text(stringResource(option.labelRes)) },
+                                    leadingIcon = {
+                                        Box(Modifier.size(14.dp).background(option.swatch(dark), CircleShape))
+                                    },
+                                )
+                            }
                         }
                     }
                 }
             }
-            Surface(
-                modifier = Modifier.fillMaxWidth(),
-                shape = MaterialTheme.shapes.large,
-                color = MaterialTheme.colorScheme.surfaceContainer,
-            ) {
-                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(stringResource(R.string.settings_language), style = MaterialTheme.typography.titleMedium)
-                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        for (option in AppLanguage.entries) {
-                            val label = option.nativeName ?: stringResource(R.string.language_system)
-                            FilterChip(
-                                selected = option == language,
-                                onClick = { onLanguageChange(option) },
-                                label = { Text(label) },
-                            )
+
+            Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                GroupSectionLabel(stringResource(R.string.settings_section_general))
+                Surface(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = MaterialTheme.shapes.large,
+                    color = MaterialTheme.colorScheme.surfaceContainer,
+                ) {
+                    Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            for (option in AppLanguage.entries) {
+                                val label = option.nativeName ?: stringResource(R.string.language_system)
+                                FilterChip(
+                                    selected = option == language,
+                                    onClick = { onLanguageChange(option) },
+                                    label = { Text(label) },
+                                )
+                            }
                         }
                     }
                 }
             }
-            AboutCard(versionName, updateState, onCheckUpdate, onOpenUrl)
+
+            Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                GroupSectionLabel(stringResource(R.string.settings_section_about))
+                AboutSection(versionName, updateState, onCheckUpdate, onOpenUrl)
+            }
         }
     }
 }
 
 @Composable
-private fun AboutCard(
+private fun AboutSection(
     versionName: String,
     updateState: UpdateState,
     onCheckUpdate: () -> Unit,
@@ -126,47 +144,55 @@ private fun AboutCard(
     val colors = MaterialTheme.colorScheme
     val typography = MaterialTheme.typography
     val checking = updateState == UpdateState.Checking
+
     Surface(
         modifier = Modifier.fillMaxWidth(),
-        shape = MaterialTheme.shapes.large,
+        onClick = { onOpenUrl(SUN_TUNER_REPOSITORY) },
+        shape = listSegmentShape(0, 2),
         color = colors.surfaceContainer,
     ) {
-        Column {
-            Surface(
-                modifier = Modifier.fillMaxWidth(),
-                onClick = { onOpenUrl(SUN_TUNER_REPOSITORY) },
-                color = colors.surfaceContainer,
-            ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                        Text("GitHub", style = typography.titleSmall)
-                        Text(SUN_TUNER_REPOSITORY, style = typography.bodySmall, color = colors.onSurfaceVariant)
-                    }
-                    SymbolIcon(TunerSymbol.NEXT, Modifier.size(20.dp), color = colors.onSurfaceVariant)
-                }
+        Row(
+            modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text("GitHub", style = typography.titleSmall)
+                Text(SUN_TUNER_REPOSITORY, style = typography.bodySmall, color = colors.onSurfaceVariant)
             }
-            HorizontalDivider(Modifier.padding(horizontal = 16.dp), color = colors.outlineVariant)
+            SymbolIcon(TunerSymbol.NEXT, Modifier.size(18.dp), color = colors.onSurfaceVariant)
+        }
+    }
+
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = listSegmentShape(1, 2),
+        color = colors.surfaceContainer,
+    ) {
+        Column(
+            modifier = Modifier.padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
             FilledTonalButton(
                 onClick = onCheckUpdate,
                 enabled = updateState == UpdateState.Idle,
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
+                modifier = Modifier.fillMaxWidth().height(46.dp),
+                shape = MaterialTheme.shapes.medium,
             ) {
                 if (checking || updateState == UpdateState.StartingDownload) {
                     ExpressiveLoadingIndicator(Modifier.padding(end = 8.dp).size(18.dp))
                 }
-                Text(when (updateState) {
-                    UpdateState.Checking -> stringResource(R.string.settings_checking_update)
-                    UpdateState.StartingDownload -> stringResource(R.string.settings_starting_download)
-                    else -> stringResource(R.string.settings_check_update)
-                })
+                Text(
+                    when (updateState) {
+                        UpdateState.Checking -> stringResource(R.string.settings_checking_update)
+                        UpdateState.StartingDownload -> stringResource(R.string.settings_starting_download)
+                        else -> stringResource(R.string.settings_check_update)
+                    },
+                )
             }
             Text(
                 stringResource(R.string.settings_version, versionName),
-                modifier = Modifier.align(Alignment.CenterHorizontally).padding(bottom = 12.dp),
                 style = typography.labelSmall.tabular(),
                 color = colors.onSurfaceVariant,
             )
@@ -204,8 +230,8 @@ private fun SettingsScreenPreview() {
             onThemeModeChange = {},
             onAccentChange = {},
             onLanguageChange = {},
-            versionName = "0.5.6beta",
-            updateState = UpdateState.Available("0.5.6beta", "## Notes\n- Added multi-language support", ""),
+            versionName = "0.6.0beta",
+            updateState = UpdateState.Idle,
             onCheckUpdate = {},
             onDismissUpdate = {},
             onDownloadUpdate = {},

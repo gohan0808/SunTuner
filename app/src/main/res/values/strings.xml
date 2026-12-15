@@ -25,7 +25,6 @@
     <string name="settings_title">Settings</string>
     <string name="settings_theme_mode">Theme</string>
     <string name="settings_accent_color">Accent color</string>
-    <string name="settings_language">Language</string>
     <string name="language_system">Follow system</string>
     <string name="theme_system">System</string>
     <string name="theme_light">Light</string>
@@ -50,25 +49,13 @@
 
     <!-- Voltage screen & CDT -->
     <string name="voltage_title">Voltage Plan</string>
-    <string name="plan_state_stock">Stock CDT</string>
-    <string name="plan_state_written">CDT written</string>
-    <string name="plan_state_recovery_required">CDT backup mismatch</string>
-    <string name="plan_state_external_runtime">External runtime cal</string>
-    <string name="plan_state_corrupt">Corrupt CDT</string>
-    <string name="cdt_status_uncertain">CDT state uncertain</string>
-    <string name="cdt_status_legacy_v6">Legacy CDT · restore</string>
-    <string name="cdt_status_pending_reboot">CDT written · reboot</string>
-    <string name="cdt_status_unconfirmed">CDT written · unverified</string>
-    <string name="cdt_status_voltage_dropped">CDT written · lower V</string>
-    <string name="cdt_status_voltage_changed">CDT written · V changed</string>
-    <string name="cdt_status_voltage_unchanged">CDT written · no change</string>
     <string name="cdt_backup_button">Backup CDT</string>
     <string name="cdt_enable_button">Undervolt</string>
     <string name="cdt_restore_stock_button">Restore stock</string>
     <string name="cdt_restore_partition_button">Restore partition</string>
     <string name="cdt_restore_button">Restore CDT</string>
     <string name="cdt_confirm_enable_title">Enable undervolting</string>
-    <string name="cdt_confirm_enable_body">Your stock CDT partition will be backed up first, then Key 7 = 1 will be written and verified. Reboot to check whether the voltage plan changed.</string>
+    <string name="cdt_confirm_enable_body">Your stock CDT partition will be backed up first, then the undervolt flag will be written and verified. Reboot to check whether the voltage plan changed.</string>
     <string name="cdt_confirm_enable_action">Write CDT</string>
     <string name="cdt_confirm_restore_title">Restore CDT partition</string>
     <string name="cdt_confirm_restore_legacy">Current CDT was written by an older build. Restore your stock backup and reboot before enabling undervolting again.</string>
@@ -79,12 +66,10 @@
     <string name="voltage_plan_unavailable">Voltage plan unavailable.</string>
     <string name="voltage_plan_missing_module">No matching voltage reader module for this kernel.</string>
     <string name="voltage_plan_tap_refresh">Voltage plan unavailable. Tap refresh above.</string>
-    <string name="voltage_system_frequencies">PDP%1$d · System frequencies (MHz)</string>
     <string name="voltage_chart_title">Frequency &amp; Voltage</string>
     <string name="voltage_chart_estimated">SCMI est.</string>
     <string name="voltage_chart_description">Frequency and voltage curves by cluster</string>
     <string name="voltage_legend_stock">Stock</string>
-    <string name="voltage_legend_current">Current</string>
     <string name="voltage_col_power">Est. mW</string>
     <string name="voltage_col_current">Curr</string>
     <string name="voltage_col_voltage">mV</string>
@@ -94,7 +79,7 @@
     <string name="cdt_backup_saved_title">CDT backed up</string>
     <string name="cdt_backup_saved_body">The full current CDT image has been saved to the selected location.</string>
     <string name="cdt_built_saved_title">Built CDT saved</string>
-    <string name="cdt_built_saved_body">The full CDT image with Key 7 = 1 has been saved. Your original backup is kept in the app; flash this image to the cdt partition via another channel and reboot. You can still restore the original partition in this app later.</string>
+    <string name="cdt_built_saved_body">The full undervolt CDT image has been saved. Your original backup is kept in the app; flash this image to the cdt partition via another channel and reboot. You can still restore the original partition in this app later.</string>
     <string name="cdt_write_failed_title">Unable to write CDT partition</string>
     <string name="cdt_write_failed_untouched">Your CDT partition was not modified, and the original backup has been saved in the app.</string>
     <string name="cdt_write_failed_guidance">You can download the built CDT image and flash it to the cdt partition via another channel, then reboot. Even if flashed externally, you can still restore the original partition in this app later.</string>
@@ -106,7 +91,7 @@
     <string name="cdt_reboot_restored_title">CDT restored</string>
     <string name="cdt_reboot_restored_body">Partition restored and verified. Reboot to return to stock voltages.</string>
     <string name="cdt_no_backup_title">Original backup not found</string>
-    <string name="cdt_no_backup_body">Key 7 was already present before this app was installed. Remove Key 7 (or restore an empty partition)?</string>
+    <string name="cdt_no_backup_body">Undervolting was already enabled in CDT before this app was installed. Remove the undervolt flag (or restore an empty partition)?</string>
 
     <!-- Compatibility screen -->
     <string name="compat_title">Compatibility</string>
@@ -174,7 +159,6 @@
     <string name="benchmark_threads">Threads</string>
     <string name="benchmark_threads_dec">Decrease threads</string>
     <string name="benchmark_threads_inc">Increase threads</string>
-    <string name="benchmark_threads_desc">Thread count</string>
     <string name="benchmark_freq_mode">Freq</string>
     <string name="freq_mode_system">System</string>
     <string name="freq_mode_max">Max</string>
@@ -188,8 +172,6 @@
     <string name="benchmark_stop">Stop stress test</string>
     <string name="benchmark_elapsed">%1$d / %2$d s</string>
     <string name="benchmark_refresh_first">Refresh device info on the Voltage tab first.</string>
-    <string name="benchmark_cores">Cores</string>
-    <string name="benchmark_presets">Presets</string>
     <string name="core_preset_all">All cores 0–7</string>
     <string name="core_preset_big">Big cores 6–7</string>
     <string name="core_preset_little">Mid/Little 0–5</string>
@@ -272,7 +254,7 @@
     <string name="status_exporting_cdt_log">Exporting CDT flash log…</string>
     <string name="status_backing_up_cdt">Backing up current CDT partition…</string>
     <string name="status_building_cdt">Building and saving CDT image…</string>
-    <string name="status_enabling_cdt">Backing up stock CDT and writing Key 7 = 1…</string>
+    <string name="status_enabling_cdt">Backing up stock CDT and writing undervolt config…</string>
     <string name="status_restoring_cdt">Restoring CDT partition and verifying…</string>
     <string name="status_rebooting">Rebooting device…</string>
     <string name="status_preparing_load">Preparing stress test…</string>
@@ -351,7 +333,7 @@
     <string name="backend_err_cdt_backup_mismatch">Current CDT does not match the stock backup; restore the partition first.</string>
     <string name="backend_err_cdt_backup_invalid">Stock CDT backup is invalid; write stopped.</string>
     <string name="backend_err_cdt_layout_unconfirmed">Unable to confirm stock CDT layout; export compatibility diagnostics.</string>
-    <string name="backend_err_cdt_already_enabled">Key 7 is already enabled on this CDT partition.</string>
+    <string name="backend_err_cdt_already_enabled">Undervolting is already enabled on this CDT partition.</string>
     <string name="backend_err_cdt_legacy_v6">Current CDT uses a legacy misaligned layout; restore your stock backup first.</string>
     <string name="backend_err_cdt_restore_size">CDT image is unreadable or does not match partition size.</string>
     <string name="backend_err_cdt_restore_invalid">CDT image is corrupt or not in stock format.</string>
@@ -366,7 +348,7 @@
     <string name="backend_err_cdt_pending_recovery">Pending CDT recovery journal; please refresh</string>
     <string name="backend_err_cdt_empty_only">Only zero-filled CDT with a confirmed stock template is supported</string>
     <string name="backend_err_cdt_unsafe_state">Current CDT layout or boot state does not meet safe write requirements</string>
-    <string name="backend_err_cdt_no_backup">Original CDT backup not found; confirm to remove Key 7 and clean-restore</string>
+    <string name="backend_err_cdt_no_backup">Original CDT backup not found; confirm to remove undervolt flag and clean-restore</string>
     <string name="backend_err_scmi_plan_invalid">SCMI voltage plan validation failed</string>
     <string name="backend_err_scmi_freq_mismatch">System frequencies do not match the SCMI plan</string>
     <string name="backend_err_policy_no_perf">policy%1$s lacks the performance governor</string>
@@ -384,4 +366,118 @@
     <string name="backend_err_policy_governor_not_perf">policy%1$s did not enter performance mode</string>
     <string name="backend_err_policy_freq_read_failed">Unable to read frequency table for policy%1$s</string>
     <string name="backend_err_delete_refused">System refused to delete %1$s</string>
+    <string name="backend_err_cpr_args_invalid">Invalid power rail command arguments</string>
+    <string name="backend_err_cpr_tool_missing">Power rail parser binary is missing</string>
+    <string name="backend_err_qfprom_not_found">No readable QFPROM fuse node found</string>
+    <string name="backend_err_cpr_table_not_found">No matching CPR voltage table found in active XBL</string>
+    <string name="backend_err_cpr_empty_result">Failed to compute any valid power rail voltage table</string>
+    <string name="backend_err_xbl_partition_not_found">Partition %1$s not found</string>
+    <string name="backend_err_qfprom_read_failed">Unable to read QFPROM fuses (%1$s)</string>
+    <string name="backend_err_xbl_read_failed">Unable to read XBL partition (%1$s)</string>
+
+    <!-- System Power Rails screen -->
+    <string name="rails_title">Power Rails</string>
+    <string name="rails_loading">Reading chip fuses and firmware tables…</string>
+    <string name="rails_cat_memory_bus">Memory &amp; Bus</string>
+    <string name="rails_cat_gpu">GPU</string>
+    <string name="rails_cat_media_ai">Media &amp; AI</string>
+    <string name="rails_cat_modem_lpi">Modem &amp; Standby</string>
+    <string name="rails_badge_exact">Fuse exact</string>
+    <string name="rails_badge_aging">Aging ±4 mV</string>
+    <string name="rails_badge_closed_loop">Closed-loop</string>
+    <string name="rails_badge_open_loop">Open-loop</string>
+    <string name="rails_badge_no_change">0 mV unchanged</string>
+    <string name="rails_col_level">Level &amp; Role</string>
+    <string name="rails_col_stock">Stock</string>
+    <string name="rails_col_undervolt">UV</string>
+    <string name="rails_col_delta">Delta</string>
+    <string name="rails_floor_hint">Floor %1$d</string>
+    <string name="rails_chart_desc">Voltage curve across all power corners</string>
+    <string name="rails_legend_stock">Stock</string>
+    <string name="rails_legend_undervolt">Undervolt</string>
+    <string name="rails_closed_loop_note">Main numbers show open-loop ceiling (mV). Closed-loop hardware dynamically regulates between ceiling and floor.</string>
+
+    <string name="rail_ebi_title">Memory Interface</string>
+    <string name="rail_ebi_meaning">Powers the DDR memory controller PHY and high-speed memory interface, directly tied to memory stability.</string>
+    <string name="rail_ebi_note">Note: the lowest RET sleep corner is overridden by AOP after boot; active DDR levels operate across LowSVS–Turbo.</string>
+    <string name="rail_gfx_title">GPU Core</string>
+    <string name="rail_gfx_meaning">Powers the Adreno GPU shader core, governing gaming and graphics rendering power and thermals.</string>
+    <string name="rail_gmxc_title">GPU Memory</string>
+    <string name="rail_gmxc_meaning">Powers GPU internal cache and SRAM arrays.</string>
+    <string name="rail_cx_title">SoC Digital Core</string>
+    <string name="rail_cx_meaning">Powers shared SoC digital logic, interconnects, and peripheral controllers.</string>
+    <string name="rail_mx_title">SoC Memory Array</string>
+    <string name="rail_mx_meaning">Powers SoC internal SRAM caches and memory cells.</string>
+    <string name="rail_mxc_title">Dedicated Memory Core</string>
+    <string name="rail_mxc_meaning">Powers dedicated cache and memory-subsystem logic.</string>
+    <string name="rail_mmcx_title">Display &amp; Multimedia</string>
+    <string name="rail_mmcx_meaning">Powers display composition (DPU), camera ISP, and video codecs.</string>
+    <string name="rail_nsp1_title">AI Engine Main</string>
+    <string name="rail_nsp1_meaning">Powers the Hexagon NPU and computational photography / AI acceleration.</string>
+    <string name="rail_nsp2_title">AI Matrix Engine</string>
+    <string name="rail_nsp2_meaning">Powers the NPU tensor matrix accelerator.</string>
+    <string name="rail_mss_title">Cellular Modem</string>
+    <string name="rail_mss_meaning">Powers the 5G / 4G cellular baseband processor and digital modem logic.</string>
+    <string name="rail_lcx_title">Standby Audio &amp; Sensors</string>
+    <string name="rail_lcx_meaning">Powers the Always-On audio DSP, motion/step sensors, and standby voice wakeup.</string>
+    <string name="rail_lmx_title">Standby Audio &amp; Sensor Cache</string>
+    <string name="rail_lmx_meaning">LDO supply for dedicated internal SRAM used by standby audio and sensors.</string>
+    <string name="rail_unknown_title">System Rail</string>
+    <string name="rail_unknown_meaning">Additional SoC CPR power rail read from firmware tables.</string>
+
+    <string name="corner_ret">Sleep Hold</string>
+    <string name="corner_min_svs">Ultra-Low</string>
+    <string name="corner_low_svs">Low Power</string>
+    <string name="corner_svs">Eco</string>
+    <string name="corner_svs_hi">Mid-Low</string>
+    <string name="corner_nom">Standard</string>
+    <string name="corner_turbo">High Perf</string>
+    <string name="corner_peak">Peak</string>
+    <string name="corner_generic">Level</string>
+
+    <!-- Material 3 simplified UI labels -->
+    <string name="voltage_more_desc">More options</string>
+    <string name="voltage_cluster_little">Little cluster</string>
+    <string name="voltage_cluster_big">Big cluster</string>
+    <string name="voltage_cluster_short_little">Little</string>
+    <string name="voltage_cluster_short_big">Big</string>
+    <string name="voltage_cluster_generic">Cluster %1$d</string>
+    <string name="voltage_section_clusters">Cluster details</string>
+    <string name="voltage_cluster_meta">%1$s–%2$s GHz · %3$d pts</string>
+    <string name="voltage_sheet_title">Frequency-Voltage Table</string>
+    <string name="voltage_col_freq">Freq</string>
+    <string name="voltage_col_delta">Delta</string>
+    <string name="voltage_range_mv">%1$d–%2$d mV</string>
+    <string name="voltage_max_drop">Max %1$d mV</string>
+    <string name="rails_pill_stock">Stock · %1$d rails</string>
+    <string name="rails_pill_pending">Written · Reboot to apply</string>
+    <string name="rails_pill_active">Active · %1$d/%2$d rails</string>
+    <string name="rails_sheet_state_stock">Stock</string>
+    <string name="rails_sheet_state_pending">Pending reboot</string>
+    <string name="rails_sheet_state_active">Active</string>
+    <string name="rails_sheet_meta_with_state">%1$s · %2$d levels · %3$s · %4$s</string>
+    <string name="rails_no_change_short">0 mV</string>
+    <string name="rails_info_footer_stock">Showing stock power rail voltage plans read directly from chip fuses and active-slot firmware. Comparisons appear after enabling undervolting and rebooting.</string>
+    <string name="rails_info_footer">System rail comparisons are computed directly from read-only chip fuses and active-slot firmware—no pre-saved baseline needed.</string>
+    <string name="rail_ebi_short">DDR memory controller &amp; PHY</string>
+    <string name="rail_gfx_short">Adreno GPU shader core</string>
+    <string name="rail_gmxc_short">GPU internal cache &amp; SRAM</string>
+    <string name="rail_cx_short">SoC digital logic &amp; buses</string>
+    <string name="rail_mx_short">SoC internal SRAM arrays</string>
+    <string name="rail_mxc_short">Dedicated cache &amp; memory core</string>
+    <string name="rail_mmcx_short">Display DPU, camera &amp; video</string>
+    <string name="rail_nsp1_short">Hexagon NPU &amp; AI main core</string>
+    <string name="rail_nsp2_short">NPU tensor matrix engine</string>
+    <string name="rail_mss_short">5G / 4G cellular baseband</string>
+    <string name="rail_lcx_short">Standby audio, sensors &amp; wakeup</string>
+    <string name="rail_lmx_short">Standby audio &amp; sensor SRAM</string>
+    <string name="benchmark_section_plan">Test plan</string>
+    <string name="benchmark_advanced">Advanced options</string>
+    <string name="benchmark_advanced_summary">%1$d threads · %2$s · %3$s</string>
+    <string name="benchmark_view_details">Per-core &amp; voltage details</string>
+    <string name="benchmark_details_title">Detailed Measurements</string>
+    <string name="benchmark_cores_custom">Custom (%1$d)</string>
+    <string name="settings_section_appearance">Appearance</string>
+    <string name="settings_section_general">Language</string>
+    <string name="settings_section_about">About</string>
 </resources>
