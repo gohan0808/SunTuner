@@ -13,11 +13,14 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import io.washy.sm8750.tuner.LoadRun
 import io.washy.sm8750.tuner.PvcSample
+import io.washy.sm8750.tuner.R
 import io.washy.sm8750.tuner.StressSummary
 import io.washy.sm8750.tuner.VoltageSourceKind
 
@@ -43,32 +46,38 @@ internal fun RunKpiGrid(
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             MetricTile(
-                label = "INT 整数算力",
+                label = stringResource(R.string.run_int_label),
                 value = summary.totalIntGiops?.let { "${decimal(it, 2)} G" } ?: "—",
-                subtitle = if (summary.totalIntGiops != null) "GIOPS" else "仅浮点模式",
+                subtitle = if (summary.totalIntGiops != null) "GIOPS" else stringResource(R.string.run_fp_only),
                 modifier = Modifier.weight(1f),
             )
             MetricTile(
-                label = "FP 浮点算力",
+                label = stringResource(R.string.run_fp_label),
                 value = summary.totalFpGflops?.let { "${decimal(it, 2)} G" } ?: "—",
-                subtitle = if (summary.totalFpGflops != null) "GFLOPS" else "仅整数模式",
+                subtitle = if (summary.totalFpGflops != null) "GFLOPS" else stringResource(R.string.run_int_only),
                 modifier = Modifier.weight(1f),
             )
         }
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             MetricTile(
-                label = "工作电压",
-                value = summary.overallSource.label,
-                subtitle = rmsSummary.ifEmpty { run.stats.pvcStatus.label },
-                deltaText = if (run.stats.pvcSamples.isNotEmpty()) "${run.stats.pvcSamples.size}档PVC" else null,
+                label = stringResource(R.string.run_voltage_label),
+                value = stringResource(summary.overallSource.labelRes),
+                subtitle = rmsSummary.ifEmpty { stringResource(run.stats.pvcStatus.labelRes) },
+                deltaText = if (run.stats.pvcSamples.isNotEmpty()) {
+                    stringResource(R.string.run_pvc_levels, run.stats.pvcSamples.size)
+                } else null,
                 deltaTone = voltageTone,
                 modifier = Modifier.weight(1f),
             )
             MetricTile(
-                label = "PMU 主频",
+                label = stringResource(R.string.run_pmu_clock),
                 value = avgFreqText.ifEmpty { "—" } + " MHz",
-                subtitle = "平均忙碌 ${decimal(meanBusy, 1)}%",
-                deltaText = if (!hasPmu) null else if (summary.anyClockStretch) "半频异常" else "时钟正常",
+                subtitle = stringResource(R.string.run_avg_busy, decimal(meanBusy, 1)),
+                deltaText = if (!hasPmu) null else if (summary.anyClockStretch) {
+                    stringResource(R.string.run_clock_stretch)
+                } else {
+                    stringResource(R.string.run_clock_normal)
+                },
                 deltaTone = if (summary.anyClockStretch) Tone.DANGER else Tone.POSITIVE,
                 modifier = Modifier.weight(1f),
             )
@@ -77,7 +86,7 @@ internal fun RunKpiGrid(
         if (summary.anyClockStretch) {
             Surface(Modifier.fillMaxWidth(), shape = RoundedCornerShape(12.dp), color = TunerThemeTokens.extended.dangerContainer) {
                 Text(
-                    "异常：PMU 实测主频低于标称 94%（半频降速）",
+                    stringResource(R.string.run_clock_stretch_warning),
                     Modifier.padding(10.dp),
                     color = TunerThemeTokens.extended.danger,
                     style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Medium),
@@ -93,7 +102,10 @@ internal fun RunTechnicalDetails(run: LoadRun) {
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Surface(Modifier.fillMaxWidth(), shape = RoundedCornerShape(16.dp), color = MaterialTheme.colorScheme.surfaceContainer) {
             Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text("逐核实测", style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold))
+                Text(
+                    stringResource(R.string.run_per_core),
+                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                )
                 for ((domain, policy) in run.stats.policies.toSortedMap()) {
                     val c = summary.clusters[domain]
                     val target = run.config.targets[domain]
@@ -101,13 +113,25 @@ internal fun RunTechnicalDetails(run: LoadRun) {
                     val held = target != null && policy.lowestFloor == target && policy.highestFloor == target &&
                         policy.minLimit == target && policy.maxLimit == target
                     val targetText = if (target == null) "" else {
-                        val outcome = if (restricted) "上限曾低于目标" else if (held) "锁定" else "范围未锁定"
-                        " · 目标 ${mhzLabel(target)}（$outcome）"
+                        val outcome = when {
+                            restricted -> stringResource(R.string.run_target_restricted)
+                            held -> stringResource(R.string.run_target_held)
+                            else -> stringResource(R.string.run_target_unlocked)
+                        }
+                        " · " + stringResource(R.string.run_target_suffix, mhzLabel(target), outcome)
                     }
-                    val range = "下限 ${frequencyRangeLabel(policy.lowestFloor, policy.highestFloor)}" +
-                        " · 上限 ${frequencyRangeLabel(policy.minLimit, policy.maxLimit)}"
+                    val range = stringResource(
+                        R.string.run_freq_range,
+                        frequencyRangeLabel(policy.lowestFloor, policy.highestFloor),
+                        frequencyRangeLabel(policy.minLimit, policy.maxLimit),
+                    )
                     Text(
-                        "PDP$domain · 驻留均频 ${decimal(c?.nominalWeightedMhz ?: policy.weightedAvgMhz)} MHz$targetText",
+                        stringResource(
+                            R.string.run_cluster_avg,
+                            domain,
+                            decimal(c?.nominalWeightedMhz ?: policy.weightedAvgMhz),
+                            targetText,
+                        ),
                         style = MaterialTheme.typography.bodySmall.tabular(),
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -119,11 +143,11 @@ internal fun RunTechnicalDetails(run: LoadRun) {
                 }
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
                 Row(Modifier.fillMaxWidth()) {
-                    Text("核", Modifier.weight(0.55f), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    Text("主频", Modifier.weight(0.95f), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.End)
-                    Text("忙碌", Modifier.weight(0.8f), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.End)
-                    Text("INT", Modifier.weight(0.9f), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.End)
-                    Text("FP", Modifier.weight(0.9f), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.End)
+                    Text(stringResource(R.string.run_col_core), Modifier.weight(0.55f), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(stringResource(R.string.run_col_clock), Modifier.weight(0.95f), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.End, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(stringResource(R.string.run_col_busy), Modifier.weight(0.8f), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.End, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text("INT", Modifier.weight(0.9f), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.End, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text("FP", Modifier.weight(0.9f), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.End, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
                 summary.cores.forEach { c ->
                     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
@@ -146,9 +170,17 @@ internal fun RunTechnicalDetails(run: LoadRun) {
         if (run.stats.pvcSamples.isNotEmpty()) {
             Surface(Modifier.fillMaxWidth(), shape = RoundedCornerShape(16.dp), color = MaterialTheme.colorScheme.surfaceContainer) {
                 Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                        Text("PMIC PVC 实测电压", style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold))
-                        StatusPill("${run.stats.pvcSamples.size}档", Tone.POSITIVE)
+                    Row(
+                        Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            stringResource(R.string.run_pvc_card_title),
+                            Modifier.weight(1f),
+                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                        )
+                        StatusPill(stringResource(R.string.run_pvc_count, run.stats.pvcSamples.size), Tone.POSITIVE)
                     }
                     run.stats.pvcSamples.sortedWith(compareBy(PvcSample::domain, PvcSample::khz)).forEach { s ->
                         Text(

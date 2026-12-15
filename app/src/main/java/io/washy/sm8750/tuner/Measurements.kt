@@ -1,5 +1,7 @@
 package io.washy.sm8750.tuner
 
+import android.content.Context
+import androidx.annotation.StringRes
 import kotlin.math.roundToInt
 import kotlin.math.sqrt
 
@@ -60,19 +62,21 @@ internal data class BenchmarkDevice(
     val voltagePlanSupported: Boolean = false,
 )
 
-internal fun parseBenchmarkDevice(output: String): BenchmarkDevice {
+internal fun parseBenchmarkDevice(output: String, context: Context): BenchmarkDevice {
     val lines = output.lineSequence().map(String::trim).toList()
     fun value(tag: String) = lines.single { it.startsWith("$tag ") }.removePrefix("$tag ")
     val online = value("ONLINE").split(',').flatMap {
         it.substringBefore('-').toInt()..it.substringAfter('-', it).toInt()
     }.toSet()
     val bootId = value("BOOT")
-    require(bootId.isNotBlank() && online.isNotEmpty() && online.all { it in 0..7 }) { "CPU 拓扑读回不完整" }
+    require(bootId.isNotBlank() && online.isNotEmpty() && online.all { it in 0..7 }) {
+        context.localizedString(R.string.error_cpu_topology_incomplete)
+    }
     val frequencies = online.map(::domainFor).toSet().associateWith { domain ->
         val policy = if (domain == 0) 0 else 6
         val points = value("POLICY $policy").split(Regex("\\s+")).map(String::toInt)
         require(points.isNotEmpty() && points.all { it > 0 }) {
-            "policy$policy 的系统频点表无效"
+            context.localizedString(R.string.error_policy_freq_invalid, policy)
         }
         points.distinct().sorted()
     }
@@ -87,10 +91,10 @@ internal enum class FrequencyMode(val argument: String) {
     SYSTEM("system"),
 }
 
-internal enum class WorkloadKind(val argument: String, val label: String) {
-    MIXED("mixed", "INT + FP"),
-    INT("int", "纯 INT"),
-    FP("fp", "纯 FP · OpenBLAS"),
+internal enum class WorkloadKind(val argument: String, @param:StringRes val labelRes: Int) {
+    MIXED("mixed", R.string.workload_mixed),
+    INT("int", R.string.workload_int),
+    FP("fp", R.string.workload_fp),
 }
 
 internal fun domainFor(core: Int): Int = if (core < 6) 0 else 1
@@ -143,19 +147,19 @@ internal data class PvcSample(
     val count: Int,
 )
 
-internal enum class PvcCaptureStatus(val label: String) {
-    OK("PMIC PVC 实测"),
-    EMPTY("PVC 无稳态样本"),
-    UNSUPPORTED("内核不支持 PVC"),
-    BUSY("PVC 模块忙"),
-    SKIPPED("未触发 PVC"),
+internal enum class PvcCaptureStatus(@param:StringRes val labelRes: Int) {
+    OK(R.string.pvc_status_ok),
+    EMPTY(R.string.pvc_status_empty),
+    UNSUPPORTED(R.string.pvc_status_unsupported),
+    BUSY(R.string.pvc_status_busy),
+    SKIPPED(R.string.pvc_status_skipped),
 }
 
-internal enum class VoltageSourceKind(val label: String) {
-    PVC_MEASURED("PMIC PVC 实测"),
-    MIXED("PVC + SCMI"),
-    SCMI_MODEL("SCMI 计划"),
-    UNAVAILABLE("未读取"),
+internal enum class VoltageSourceKind(@param:StringRes val labelRes: Int) {
+    PVC_MEASURED(R.string.voltage_source_pvc),
+    MIXED(R.string.voltage_source_mixed),
+    SCMI_MODEL(R.string.voltage_source_scmi),
+    UNAVAILABLE(R.string.voltage_source_unavailable),
 }
 
 internal data class LoadStats(
@@ -271,7 +275,7 @@ private fun computeStressSummary(plan: List<Level>, stats: LoadStats): StressSum
     )
 }
 
-internal fun parsePlan(output: String): DevicePlan {
+internal fun parsePlan(output: String, context: Context): DevicePlan {
     val lines = output.lines()
     fun field(name: String) = lines.single { it.startsWith("$name ") }.substringAfter(' ')
     fun optionalField(name: String) = lines.singleOrNull { it.startsWith("$name ") }?.substringAfter(' ')
@@ -280,7 +284,7 @@ internal fun parsePlan(output: String): DevicePlan {
     val inferPdp1Coefficient = model == "SM8845" || model == "SM8750P"
     fun rows(name: String): List<Level> {
         val start = lines.indexOf("BEGIN $name")
-        require(start >= 0) { "SCMI 计划缺失" }
+        require(start >= 0) { context.localizedString(R.string.error_scmi_plan_missing) }
         val levels = lines.drop(start + 1).takeWhile { !it.startsWith("BEGIN ") && it != "END" }
             .filter { it.startsWith("0,") || it.startsWith("1,") }
             .map {
@@ -294,7 +298,7 @@ internal fun parsePlan(output: String): DevicePlan {
             (sm8850 || domain.size == 16) &&
                 domain.map(Level::index) == domain.indices.toList() &&
                 domain.zipWithNext().all { (a, b) -> a.khz < b.khz }
-        }) { "SCMI 计划不完整" }
+        }) { context.localizedString(R.string.error_scmi_plan_incomplete) }
         return levels
     }
 
@@ -316,7 +320,9 @@ internal fun parsePlan(output: String): DevicePlan {
         val coefficient = if (sm8850) 150L else 136L
         coefficient to applyVoltageModel(reported, coefficient)
     }
-    if (sm8850) require(current.all { it.millivolts != null }) { "SM8850 SCMI 电压模型校验失败" }
+    if (sm8850) require(current.all { it.millivolts != null }) {
+        context.localizedString(R.string.error_sm8850_model_invalid)
+    }
     val state = PlanState.valueOf(field("STATE").uppercase())
     val declaredBaselineSource = BaselineSource.valueOf(field("BASELINE_SOURCE").uppercase())
     val baseline = when (declaredBaselineSource) {
@@ -330,7 +336,7 @@ internal fun parsePlan(output: String): DevicePlan {
         }
         BaselineSource.NONE -> null
     }
-    require(lines.contains("END")) { "SCMI 读回未完成" }
+    require(lines.contains("END")) { context.localizedString(R.string.error_scmi_read_incomplete) }
 
     return DevicePlan(
         bootId = field("BOOT"),
@@ -358,11 +364,12 @@ internal fun parseLoadStats(
     config: LoadConfig,
     frequencies: Map<Int, List<Int>>,
     allowExtraFrequencies: Boolean = false,
+    context: Context,
 ): LoadStats? {
     val lines = output.lines()
     if ("STOPPED" in lines) return null
-    require("DONE" in lines && "FINISH" in lines) { "烤机采样未完整结束" }
-    return parseLoadStatsLines(lines, config, frequencies, allowExtraFrequencies)
+    require("DONE" in lines && "FINISH" in lines) { context.localizedString(R.string.error_load_incomplete) }
+    return parseLoadStatsLines(lines, config, frequencies, allowExtraFrequencies, context)
 }
 
 private fun parseLoadStatsLines(
@@ -370,16 +377,17 @@ private fun parseLoadStatsLines(
     config: LoadConfig,
     frequencies: Map<Int, List<Int>>,
     allowExtraFrequencies: Boolean,
+    context: Context,
 ): LoadStats {
     val timeParts = lines.single { it.startsWith("TIME ") }.split(' ').drop(1).map(String::toLong)
     val elapsed = timeParts[0]
     val intWallNs = timeParts.getOrElse(1) { 0L }
     val fpWallNs = timeParts.getOrElse(2) { 0L }
-    require(elapsed > 0) { "烤机时长无效" }
+    require(elapsed > 0) { context.localizedString(R.string.error_load_duration_invalid) }
 
     val cores = lines.filter { it.startsWith("CPU ") }.map { line ->
         val parts = line.split(' ')
-        require(parts.size >= 13) { "核心算力输出字段不完整" }
+        require(parts.size >= 13) { context.localizedString(R.string.error_load_core_fields_incomplete) }
         val workload = parts.subList(7, 13).map(String::toLong)
         CoreLoad(
             core = parts[1].toInt(),
@@ -395,24 +403,24 @@ private fun parseLoadStatsLines(
         cores.size == config.cores.size && cores.map { it.core }.toSet() == config.cores &&
             cores.sumOf { it.threads } == config.threads &&
             cores.all { it.threads > 0 && it.busyNs > 0 && it.iterations > 0 },
-    ) { "实际执行的绑核配置与请求不一致" }
+    ) { context.localizedString(R.string.error_load_affinity_mismatch) }
 
     val residency = lines.filter { it.startsWith("FREQ ") }.map { line ->
         val parts = line.split(' ')
         Triple(domainFor(parts[1].toInt()), parts[2].toInt(), parts[3].toLong())
     }.groupBy { it.first }
     val expectedDomains = config.cores.map(::domainFor).toSet()
-    require(residency.keys == expectedDomains) { "频率驻留缺少集群" }
+    require(residency.keys == expectedDomains) { context.localizedString(R.string.error_load_freq_missing_cluster) }
 
     val limits = lines.filter { it.startsWith("LIMIT ") }.map { line ->
         val p = line.split(' ').drop(1).map(String::toInt)
         require(
             p.size == 6 && p[2] in 1..p[3] && p[3] <= p[1] &&
                 p[4] in 1..p[5] && p[5] <= p[1],
-        ) { "频率约束数据无效" }
+        ) { context.localizedString(R.string.error_load_limit_invalid) }
         p
     }.associateBy { domainFor(it[0]) }
-    require(limits.keys == expectedDomains) { "频率上限缺少集群" }
+    require(limits.keys == expectedDomains) { context.localizedString(R.string.error_load_limit_missing_cluster) }
 
     val profiles = residency.mapValues { (domain, entries) ->
         val dwell = entries.associate { it.second to it.third }
@@ -421,7 +429,7 @@ private fun parseLoadStatsLines(
         require(
             entries.size == dwell.size && matching &&
                 dwell.values.all { it >= 0 } && dwell.values.sum() > 0,
-        ) { "频率驻留与设备频点表不匹配" }
+        ) { context.localizedString(R.string.error_load_freq_mismatch) }
         val limit = limits.getValue(domain)
         PolicyLoad(limit[2], limit[3], limit[4], limit[5], dwell)
     }

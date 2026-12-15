@@ -33,7 +33,7 @@ class CdtWriteFailureTest {
         assertNotNull(guidance)
         assertTrue(guidance!!.canExportBuiltCdt)
         assertEquals(stockPartition.bootId, guidance.bootId)
-        assertTrue(guidance.reason.contains("baseband_guard"))
+        assertEquals(CdtWriteFailureReason.BASEBAND_GUARD, guidance.reason)
     }
 
     @Test
@@ -49,7 +49,7 @@ class CdtWriteFailureTest {
 
         assertNotNull(guidance)
         assertTrue(guidance!!.canExportBuiltCdt)
-        assertTrue(guidance.reason.contains("Operation not permitted"))
+        assertEquals(CdtWriteFailureReason.OPERATION_NOT_PERMITTED, guidance.reason)
     }
 
     @Test
@@ -66,7 +66,7 @@ class CdtWriteFailureTest {
 
         assertNotNull(guidance)
         assertTrue(guidance!!.canExportBuiltCdt)
-        assertTrue(guidance.reason.contains("只读"))
+        assertEquals(CdtWriteFailureReason.READ_ONLY, guidance.reason)
     }
 
     @Test
@@ -88,7 +88,7 @@ class CdtWriteFailureTest {
 
         assertNotNull(guidance)
         assertFalse(guidance!!.canExportBuiltCdt)
-        assertTrue(guidance.reason.contains("baseband_guard"))
+        assertEquals(CdtWriteFailureReason.BASEBAND_GUARD, guidance.reason)
     }
 
     @Test

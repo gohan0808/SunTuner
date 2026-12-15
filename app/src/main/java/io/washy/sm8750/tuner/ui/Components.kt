@@ -5,8 +5,8 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -31,6 +31,7 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -219,17 +220,21 @@ internal fun MetricTile(
         tonalElevation = 1.dp,
     ) {
         Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+            FlowRow(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+                itemVerticalAlignment = Alignment.CenterVertically,
+            ) {
                 Text(
                     label,
                     style = MaterialTheme.typography.labelMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f, fill = false),
+                    modifier = Modifier.padding(end = if (deltaText != null) 4.dp else 0.dp),
                 )
                 if (deltaText != null) {
-                    Spacer(Modifier.padding(horizontal = 2.dp))
                     StatusPill(deltaText, deltaTone)
                 }
             }
@@ -252,12 +257,13 @@ internal fun MetricTile(
     }
 }
 
+@Composable
 internal fun planStateTag(state: PlanState): Pair<String, Tone> = when (state) {
-    PlanState.STOCK_UNMODIFIED -> "原厂 CDT" to Tone.NEUTRAL
-    PlanState.CDT_WRITTEN -> "CDT 已写入" to Tone.POSITIVE
-    PlanState.CDT_RECOVERY_REQUIRED -> "CDT 与备份不一致" to Tone.DANGER
-    PlanState.EXTERNAL_RUNTIME -> "外部运行时校准" to Tone.DANGER
-    PlanState.CORRUPT_CDT -> "CDT 分区异常" to Tone.DANGER
+    PlanState.STOCK_UNMODIFIED -> stringResource(R.string.plan_state_stock) to Tone.NEUTRAL
+    PlanState.CDT_WRITTEN -> stringResource(R.string.plan_state_written) to Tone.POSITIVE
+    PlanState.CDT_RECOVERY_REQUIRED -> stringResource(R.string.plan_state_recovery_required) to Tone.DANGER
+    PlanState.EXTERNAL_RUNTIME -> stringResource(R.string.plan_state_external_runtime) to Tone.DANGER
+    PlanState.CORRUPT_CDT -> stringResource(R.string.plan_state_corrupt) to Tone.DANGER
 }
 
 internal fun decimal(value: Double, digits: Int = 1): String = String.format(Locale.ROOT, "%.${digits}f", value)

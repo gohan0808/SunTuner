@@ -1,23 +1,30 @@
 package io.washy.sm8750.tuner
 
+import android.content.Context
+import androidx.annotation.StringRes
 import java.time.Instant
 import java.time.LocalDateTime
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 
-internal enum class CrashKind(val label: String) {
-    GPU("GPU 驱动相关"),
-    CPU("CPU 异常相关"),
-    DISPLAY("显示链路相关"),
-    WATCHDOG("看门狗复位 · 原因未明"),
-    UNKNOWN("内核崩溃 · 原因未明"),
+internal const val CRASH_SOURCE_BOOT_REASON = "系统重启原因"
+
+internal enum class CrashKind(@param:StringRes val labelRes: Int) {
+    GPU(R.string.crash_kind_gpu),
+    CPU(R.string.crash_kind_cpu),
+    DISPLAY(R.string.crash_kind_display),
+    WATCHDOG(R.string.crash_kind_watchdog),
+    UNKNOWN(R.string.crash_kind_unknown),
 }
 
 internal data class CrashEvidence(
     val label: String,
     val text: String,
     val deleteArgs: List<String> = emptyList(),
-)
+) {
+    fun localizedLabel(bootReasonLabel: String): String =
+        if (label == CRASH_SOURCE_BOOT_REASON) bootReasonLabel else label
+}
 
 internal data class CrashEntry(
     val id: String,
@@ -77,17 +84,23 @@ internal fun CrashEntry.formattedTime(): String =
 internal fun CrashEntry.downloadName(): String =
     "SunTuner-Crash-${fileDateFormat.format(Instant.ofEpochMilli(time).atZone(ZoneId.systemDefault()))}.txt"
 
-internal fun CrashEntry.reportText(): String = buildString {
-    appendLine("SunTuner 崩溃日志")
-    appendLine("${formattedTime()} · ${kind.label}")
-    appendLine("来源 ${source}")
-    thread?.let { appendLine("线程 $it") }
-    cpu?.let { appendLine("执行上下文 CPU$it") }
-    frame?.let { appendLine("栈顶 $it") }
+internal fun CrashEntry.localizedSource(bootReasonLabel: String): String =
+    source.split(" · ").joinToString(" · ") { part ->
+        if (part == CRASH_SOURCE_BOOT_REASON) bootReasonLabel else part
+    }
+
+internal fun CrashEntry.reportText(context: Context): String = buildString {
+    val bootReasonLabel = context.localizedString(R.string.crash_source_boot_reason)
+    appendLine(context.localizedString(R.string.crash_report_header))
+    appendLine("${formattedTime()} · ${context.localizedString(kind.labelRes)}")
+    appendLine(context.localizedString(R.string.crash_report_source, localizedSource(bootReasonLabel)))
+    thread?.let { appendLine(context.localizedString(R.string.crash_thread, it)) }
+    cpu?.let { appendLine(context.localizedString(R.string.crash_cpu, it)) }
+    frame?.let { appendLine(context.localizedString(R.string.crash_frame, it)) }
     detail?.let { appendLine(it) }
     for (record in evidence) {
         appendLine()
-        appendLine("=== ${record.label} ===")
+        appendLine("=== ${record.localizedLabel(bootReasonLabel)} ===")
         appendLine(record.text)
     }
 }
@@ -97,10 +110,11 @@ internal fun parseCrashLogs(
     raw: String,
     bootStart: Long,
     zone: ZoneId = ZoneId.systemDefault(),
+    bootIdError: String = "Unable to verify system boot ID",
 ): CrashScan {
     val lines = raw.lineSequence().map { it.replace("\u0000", "").removeSuffix("\r") }.toList()
     val boot = lines.firstOrNull { it.startsWith("CRASH_BOOT ") }?.substringAfter(' ')
-        ?.takeIf(bootIdPattern::matches) ?: error("无法确认系统启动标识")
+        ?.takeIf(bootIdPattern::matches) ?: error(bootIdError)
     val bootLines = section(lines, "reason")
     val reason = bootLines.firstOrNull(bootFailure::containsMatchIn)
     val archive = parseCritical(section(lines, "critical"), zone)
@@ -119,14 +133,14 @@ internal fun parseCrashLogs(
     val reportedAt = reason?.let { parseTime(it, zone) }
     val archived = archive.singleOrNull { it.time >= bootStart - 10_000 }
     val current = kernel ?: archived ?: CrashEntry(
-        id = "boot:$boot", time = bootStart, kind = kindFor(reason.orEmpty()), source = "系统重启原因",
+        id = "boot:$boot", time = bootStart, kind = kindFor(reason.orEmpty()), source = CRASH_SOURCE_BOOT_REASON,
     )
     val latest = current.copy(
         id = archived?.id ?: current.id,
         time = reportedAt ?: archived?.time ?: bootStart,
         kind = listOfNotNull(current.kind, archived?.kind, kindFor(reason.orEmpty()))
             .firstOrNull { it != CrashKind.UNKNOWN } ?: CrashKind.UNKNOWN,
-        source = listOfNotNull(kernel?.source, archived?.source, "系统重启原因".takeIf { reason != null })
+        source = listOfNotNull(kernel?.source, archived?.source, CRASH_SOURCE_BOOT_REASON.takeIf { reason != null })
             .distinct().joinToString(" · ").ifBlank { current.source },
         thread = current.thread ?: archived?.thread,
         frame = current.frame ?: archived?.frame,
@@ -135,7 +149,7 @@ internal fun parseCrashLogs(
         bootId = boot,
         evidence = archived?.evidence.orEmpty() +
             kernels.filter { it.id == kernel?.id }.flatMap { it.evidence } +
-            listOfNotNull(reason?.let { CrashEvidence("系统重启原因", bootLines.filter(String::isNotBlank).joinToString("\n")) }),
+            listOfNotNull(reason?.let { CrashEvidence(CRASH_SOURCE_BOOT_REASON, bootLines.filter(String::isNotBlank).joinToString("\n")) }),
     )
     val entries = (archive.filterNot { it.id == latest.id } + latest)
         .sortedByDescending { it.time }.take(CRASH_LOG_LIMIT)

@@ -5,6 +5,7 @@ import android.net.Uri
 import android.os.Build
 import android.os.PowerManager
 import android.os.SystemClock
+import androidx.annotation.StringRes
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.CancellationException
@@ -21,13 +22,13 @@ internal enum class Operation {
 
 internal enum class RebootPrompt { ENABLED_CDT, RESTORED_CDT }
 
-internal data class CorePreset(val label: String, val cores: Set<Int>)
+internal data class CorePreset(@param:StringRes val labelRes: Int, val cores: Set<Int>)
 
 internal val CORE_PRESETS = listOf(
-    CorePreset("全核 0–7", (0..7).toSet()),
-    CorePreset("双大核 6–7", setOf(6, 7)),
-    CorePreset("中/小核 0–5", (0..5).toSet()),
-    CorePreset("单核 CPU6", setOf(6)),
+    CorePreset(R.string.core_preset_all, (0..7).toSet()),
+    CorePreset(R.string.core_preset_big, setOf(6, 7)),
+    CorePreset(R.string.core_preset_little, (0..5).toSet()),
+    CorePreset(R.string.core_preset_cpu6, setOf(6)),
 )
 
 internal val BENCHMARK_DURATIONS_SECONDS = listOf(15, 30, 60)
@@ -108,12 +109,15 @@ internal class TunerViewModel(app: Application) : AndroidViewModel(app) {
     val state = _state.asStateFlow()
     private var control: LoadControl? = null
 
+    private fun str(@StringRes id: Int, vararg args: Any): String =
+        getApplication<Application>().localizedString(id, *args)
+
     init {
         // The legacy refresh loads PJZ110-specific probe modules.
         if (usesSysfsFrequencies || Build.MODEL.equals("PJZ110", ignoreCase = true)) refresh()
     }
 
-    fun refreshCrashLogs() = updateCrashLogs("读取崩溃日志失败") {
+    fun refreshCrashLogs() = updateCrashLogs(R.string.crash_err_refresh) {
         val history = withContext(Dispatchers.IO) { crashLogStore.read() }
         _crashLogState.update { it.copy(entries = history.entries) }
         val scan = scanCrashLogs()
@@ -124,12 +128,12 @@ internal class TunerViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    fun deleteCrashLogs(entryId: String?) = updateCrashLogs("删除崩溃日志失败") {
+    fun deleteCrashLogs(entryId: String?) = updateCrashLogs(R.string.crash_err_delete) {
         val history = withContext(Dispatchers.IO) { crashLogStore.read() }
         val scan = scanCrashLogs()
         val current = history.withScan(scan)
         val selected = current.entries.filter { entryId == null || it.id == entryId }
-        if (entryId != null) check(selected.isNotEmpty()) { "记录已变化，请刷新后重试" }
+        if (entryId != null) check(selected.isNotEmpty()) { str(R.string.crash_err_changed) }
 
         val clearAll = entryId == null
         val archive = listOf("delete_critical")
@@ -147,7 +151,7 @@ internal class TunerViewModel(app: Application) : AndroidViewModel(app) {
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                failures[command] = e.message?.take(180) ?: "设备拒绝删除"
+                failures[command] = e.message?.take(180) ?: str(R.string.crash_err_device_refused)
             }
         }
 
@@ -173,29 +177,30 @@ internal class TunerViewModel(app: Application) : AndroidViewModel(app) {
         val readOnly = evidence.any { it.deleteArgs.isEmpty() }
         _crashLogState.update {
             when {
-                failures.isNotEmpty() -> it.copy(error = "部分设备日志删除失败。\n$failureDetails")
-                stillPresent -> it.copy(error = "设备日志仍存在，可能已被系统重新写入。")
-                readOnly -> it.copy(notice = "可删除的记录已处理。系统重启原因或只读内核日志仍由系统提供。")
-                else -> it.copy(notice = "日志已删除")
+                failures.isNotEmpty() -> it.copy(error = str(R.string.crash_err_partial_delete, failureDetails))
+                stillPresent -> it.copy(error = str(R.string.crash_err_still_present))
+                readOnly -> it.copy(notice = str(R.string.crash_notice_readonly_remaining))
+                else -> it.copy(notice = str(R.string.crash_notice_deleted))
             }
         }
         _crashLogState.update { it.copy(entries = updated.entries) }
     }
 
     fun exportCrashLog(destination: Uri, entry: CrashEntry) {
-        updateCrashLogs("保存崩溃日志失败") {
+        updateCrashLogs(R.string.crash_err_export) {
             backend.exportCrashLog(destination, entry)
-            _crashLogState.update { it.copy(notice = "崩溃日志已下载") }
+            _crashLogState.update { it.copy(notice = str(R.string.crash_notice_exported)) }
         }
     }
 
     private suspend fun scanCrashLogs(): CrashScan {
         val raw = backend.readCrashLogs()
         val bootStart = System.currentTimeMillis() - SystemClock.elapsedRealtime()
-        return withContext(Dispatchers.IO) { parseCrashLogs(raw, bootStart) }
+        val bootIdError = str(R.string.crash_err_boot_id)
+        return withContext(Dispatchers.IO) { parseCrashLogs(raw, bootStart, bootIdError = bootIdError) }
     }
 
-    private fun updateCrashLogs(errorLabel: String, action: suspend () -> Unit) {
+    private fun updateCrashLogs(@StringRes errorLabelRes: Int, action: suspend () -> Unit) {
         if (_crashLogState.value.busy) return
         _crashLogState.update { it.copy(busy = true, error = null, notice = null) }
         viewModelScope.launch {
@@ -205,7 +210,7 @@ internal class TunerViewModel(app: Application) : AndroidViewModel(app) {
                 throw e
             } catch (e: Exception) {
                 _crashLogState.update {
-                    it.copy(error = listOfNotNull(errorLabel, e.message?.take(180)).joinToString("。"))
+                    it.copy(error = listOfNotNull(str(errorLabelRes), e.message?.take(180)).joinToString("\n"))
                 }
             } finally {
                 _crashLogState.update { it.copy(busy = false) }
@@ -213,7 +218,7 @@ internal class TunerViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    fun refresh() = launchOperation(Operation.READING, "正在读取 CDT 分区与电压计划…") {
+    fun refresh() = launchOperation(Operation.READING, str(R.string.status_reading)) {
         val wasUncertain = _state.value.cdtUncertain
         val recovery = try {
             val recovered = backend.retryCdtRecovery(appendFailureLog = wasUncertain)
@@ -222,8 +227,8 @@ internal class TunerViewModel(app: Application) : AndroidViewModel(app) {
                 it.copy(cdtPartition = partition, cdtUncertain = false, hasCdtFailureLog = backend.hasCdtFailureLog)
             }
             Result.success(when (recovered) {
-                "previous_verified" -> "已恢复并校验操作前的 CDT。"
-                "target_verified" -> "已确认并校验上次操作的目标 CDT。"
+                "previous_verified" -> str(R.string.cdt_recovered_previous)
+                "target_verified" -> str(R.string.cdt_recovered_target)
                 else -> null
             })
         } catch (e: CancellationException) {
@@ -264,7 +269,7 @@ internal class TunerViewModel(app: Application) : AndroidViewModel(app) {
         try {
             val plan = backend.read()
             if (cpu != null) {
-                require(plan.bootId == cpu.bootId) { "启动 ID 已改变，请刷新电压计划" }
+                require(plan.bootId == cpu.bootId) { str(R.string.error_boot_id_changed_plan) }
             }
             updatePlan(plan)
             if (recoveryMessage != null) _state.update { it.copy(error = recoveryMessage) }
@@ -272,18 +277,18 @@ internal class TunerViewModel(app: Application) : AndroidViewModel(app) {
             throw e
         } catch (e: Exception) {
             if (recoveryMessage == null) throw e
-            throw IllegalStateException("$recoveryMessage 电压计划读取失败，可稍后刷新。", e)
+            throw IllegalStateException(str(R.string.cdt_recovered_plan_failed, recoveryMessage), e)
         }
     }
 
-    fun checkCompatibility() = launchOperation(Operation.EXPORTING_DIAGNOSTICS, "正在检测兼容性…") {
+    fun checkCompatibility() = launchOperation(Operation.EXPORTING_DIAGNOSTICS, str(R.string.status_checking_compat)) {
         val report = backend.collectDiagnostics()
         _state.update { it.copy(compatibilityReport = report, diagnosticMissingFiles = null) }
     }
 
     fun exportDiagnostics(destination: Uri) {
         val report = _state.value.compatibilityReport ?: return
-        launchOperation(Operation.EXPORTING_DIAGNOSTICS, "正在保存兼容性包…") {
+        launchOperation(Operation.EXPORTING_DIAGNOSTICS, str(R.string.status_saving_compat)) {
             _state.update { it.copy(diagnosticMissingFiles = null) }
             val missingFiles = backend.exportDiagnostics(destination, report)
             _state.update { it.copy(diagnosticMissingFiles = missingFiles) }
@@ -295,14 +300,14 @@ internal class TunerViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun exportCdtFailureLog(destination: Uri) =
-        launchOperation(Operation.EXPORTING_DIAGNOSTICS, "正在导出 CDT 刷入日志…") {
+        launchOperation(Operation.EXPORTING_DIAGNOSTICS, str(R.string.status_exporting_cdt_log)) {
             backend.exportCdtFailureLog(destination)
             _state.update { it.copy(cdtLogExportComplete = true) }
         }
 
     fun dismissCdtLogExportResult() = _state.update { it.copy(cdtLogExportComplete = false) }
 
-    fun backupCdt(destination: Uri) = launchOperation(Operation.BACKUP_CDT, "正在备份当前 CDT 分区…") {
+    fun backupCdt(destination: Uri) = launchOperation(Operation.BACKUP_CDT, str(R.string.status_backing_up_cdt)) {
         val result = backend.backupCdt(destination)
         _state.update { it.copy(cdtBackupResult = result) }
     }
@@ -313,7 +318,7 @@ internal class TunerViewModel(app: Application) : AndroidViewModel(app) {
 
     fun exportBuiltCdt(destination: Uri) {
         val bootId = _state.value.cdtBuiltExportBootId ?: _state.value.cdtEnableBootId ?: return
-        launchOperation(Operation.EXPORTING_CDT, "正在构建并保存 CDT 镜像…") {
+        launchOperation(Operation.EXPORTING_CDT, str(R.string.status_building_cdt)) {
             val result = backend.exportBuiltCdt(bootId, destination)
             _state.update { it.copy(cdtBackupResult = result, cdtWriteFailurePrompt = null) }
         }
@@ -321,7 +326,7 @@ internal class TunerViewModel(app: Application) : AndroidViewModel(app) {
 
     fun enableCdt() {
         val bootId = _state.value.cdtEnableBootId ?: return
-        launchOperation(Operation.WRITING_CDT, "正在备份原厂 CDT 并写入 Key 7 = 1…") {
+        launchOperation(Operation.WRITING_CDT, str(R.string.status_enabling_cdt)) {
             applyCdtResult(backend.enableCdt(bootId), RebootPrompt.ENABLED_CDT)
         }
     }
@@ -335,11 +340,11 @@ internal class TunerViewModel(app: Application) : AndroidViewModel(app) {
         if (partition?.canRestore != true && plan?.cdtDisk != "slt_enabled" &&
             plan?.hasCdtBackup != true && plan?.state != PlanState.EXTERNAL_RUNTIME) return
         _state.update { it.copy(pendingRestoreNoBackup = false) }
-        launchOperation(Operation.WRITING_CDT, "正在还原 CDT 分区并逐字节校验…") {
+        launchOperation(Operation.WRITING_CDT, str(R.string.status_restoring_cdt)) {
             try {
                 applyCdtResult(backend.restoreCdt(bootId, fallbackClean, source), RebootPrompt.RESTORED_CDT)
             } catch (e: MissingCdtBackupException) {
-                if (usesSysfsFrequencies) throw IllegalStateException("未找到这台设备的完整原厂 CDT 备份，无法还原", e)
+                if (usesSysfsFrequencies) throw IllegalStateException(str(R.string.error_no_full_backup), e)
                 _state.update { it.copy(pendingRestoreNoBackup = true) }
             }
         }
@@ -375,7 +380,7 @@ internal class TunerViewModel(app: Application) : AndroidViewModel(app) {
         if (state.cdtUncertain) return
         val bootId = state.cdtPartition?.bootId ?: state.plan?.bootId ?: return
         _state.update { it.copy(rebootPrompt = null) }
-        launchOperation(Operation.REBOOTING, "正在重启设备…") {
+        launchOperation(Operation.REBOOTING, str(R.string.status_rebooting)) {
             backend.reboot(bootId)
         }
     }
@@ -432,18 +437,18 @@ internal class TunerViewModel(app: Application) : AndroidViewModel(app) {
 
         suspend fun verifyInputs() {
             if (snapshot.benchmarkDevice != null) {
-                check(backend.readBenchmarkDevice() == cpu) { "设备频点或在线核心已变化，请刷新后重试" }
+                check(backend.readBenchmarkDevice() == cpu) { str(R.string.error_device_state_changed) }
             }
             if (plan != null && !isSm8845) {
                 val current = backend.read()
                 updatePlan(current)
                 check(current.bootId == cpu.bootId && current.bootId == plan.bootId &&
                     current.state == plan.state && current.current == plan.current &&
-                    current.online.containsAll(config.cores)) { "电压计划或在线核心已变化，请刷新后重试" }
+                    current.online.containsAll(config.cores)) { str(R.string.error_plan_state_changed) }
             }
         }
 
-        launchOperation(Operation.LOADING, "正在准备压测…") {
+        launchOperation(Operation.LOADING, str(R.string.status_preparing_load)) {
             val session = LoadControl()
             control = session
             try {
@@ -529,7 +534,7 @@ internal class TunerViewModel(app: Application) : AndroidViewModel(app) {
                 if (operation == Operation.READING) _state.update { it.copy(plan = null) }
                 _state.update {
                     it.copy(
-                        error = e.message ?: "操作失败",
+                        error = e.message ?: str(R.string.error_operation_failed),
                         cdtFailureFeedback = operation == Operation.READING && backend.hasCdtFailureLog,
                         hasCdtFailureLog = backend.hasCdtFailureLog,
                     )

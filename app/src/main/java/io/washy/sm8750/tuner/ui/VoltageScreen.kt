@@ -91,10 +91,16 @@ internal fun VoltageScreen(
     if (confirmEnable) {
         AlertDialog(
             onDismissRequest = { confirmEnable = false },
-            title = { Text("开启降压") },
-            text = { Text("将先备份原厂分区，再写入 CDT 降压标志并校验。重启后可检查电压计划是否变化。") },
-            confirmButton = { Button(onClick = { confirmEnable = false; onEnableCdt() }) { Text("写入 CDT") } },
-            dismissButton = { TextButton(onClick = { confirmEnable = false }) { Text("取消") } },
+            title = { Text(stringResource(R.string.cdt_confirm_enable_title)) },
+            text = { Text(stringResource(R.string.cdt_confirm_enable_body)) },
+            confirmButton = {
+                Button(onClick = { confirmEnable = false; onEnableCdt() }) {
+                    Text(stringResource(R.string.cdt_confirm_enable_action))
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmEnable = false }) { Text(stringResource(R.string.action_cancel)) }
+            },
         )
     }
 
@@ -102,31 +108,39 @@ internal fun VoltageScreen(
         val recoveryRequired = cdtState == PlanState.CDT_RECOVERY_REQUIRED
         AlertDialog(
             onDismissRequest = { confirmRestore = false },
-            title = { Text("还原 CDT 分区") },
+            title = { Text(stringResource(R.string.cdt_confirm_restore_title)) },
             text = {
                 Column {
                     Text(
                         when {
-                            legacyCdt -> "当前 CDT 由旧版写入。请选择本机原厂备份还原，重启后再开启降压。"
-                            recoveryRequired -> "当前分区与原厂备份不一致。将写回原厂备份并校验整个分区。"
-                            else -> "可使用自动备份，或选择此前从本机导出的原厂镜像。所选镜像通过校验后会直接写入。"
-                        }
+                            legacyCdt -> stringResource(R.string.cdt_confirm_restore_legacy)
+                            recoveryRequired -> stringResource(R.string.cdt_confirm_restore_mismatch)
+                            else -> stringResource(R.string.cdt_confirm_restore_default)
+                        },
                     )
-                    TextButton(onClick = { confirmRestore = false; onRestoreCdtFromFile() }) { Text("从镜像文件还原") }
+                    TextButton(onClick = { confirmRestore = false; onRestoreCdtFromFile() }) {
+                        Text(stringResource(R.string.cdt_restore_from_file))
+                    }
                 }
             },
-            confirmButton = { Button(onClick = { confirmRestore = false; onRestoreCdt() }) { Text("还原分区") } },
-            dismissButton = { TextButton(onClick = { confirmRestore = false }) { Text("取消") } },
+            confirmButton = {
+                Button(onClick = { confirmRestore = false; onRestoreCdt() }) {
+                    Text(stringResource(R.string.cdt_restore_confirm_action))
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmRestore = false }) { Text(stringResource(R.string.action_cancel)) }
+            },
         )
     }
 
     val busy = state.operation != null
     val (status, tone) = when {
-        cdtState == null -> "CDT 状态待确认" to Tone.WARNING
-        legacyCdt -> "旧版 CDT · 需还原" to Tone.WARNING
+        cdtState == null -> stringResource(R.string.cdt_status_uncertain) to Tone.WARNING
+        legacyCdt -> stringResource(R.string.cdt_status_legacy_v6) to Tone.WARNING
         partition?.standalone == true && cdtState == PlanState.CDT_WRITTEN -> {
-            if (partition.pendingReboot) "CDT 已写 · 待重启" to Tone.WARNING
-            else "CDT 已写 · 效果未确认" to Tone.INFO
+            if (partition.pendingReboot) stringResource(R.string.cdt_status_pending_reboot) to Tone.WARNING
+            else stringResource(R.string.cdt_status_unconfirmed) to Tone.INFO
         }
         device?.estimatedScmiVoltage == true && cdtState == PlanState.CDT_WRITTEN -> planCdtState(device)
         else -> planStateTag(cdtState)
@@ -144,9 +158,9 @@ internal fun VoltageScreen(
     }
     val tableLayouts = rememberVoltageTableLayouts(tables, showPower)
     Column(modifier.fillMaxSize()) {
-        ScreenHeading("电压计划") {
+        ScreenHeading(stringResource(R.string.voltage_title)) {
             TonalAction(
-                TunerSymbol.REFRESH, "刷新", !busy,
+                TunerSymbol.REFRESH, stringResource(R.string.action_refresh), !busy,
                 loading = state.operation == Operation.READING,
                 onClick = onRefresh,
             )
@@ -187,9 +201,10 @@ internal fun VoltageScreen(
                     item {
                         Text(
                             when {
-                                partition?.standalone == true -> "当前电压计划不可用。"
-                                state.benchmarkDevice?.voltagePlanSupported == false -> "当前内核缺少匹配的电压读表模块。"
-                                else -> "当前电压计划不可用，点击右上角刷新。"
+                                partition?.standalone == true -> stringResource(R.string.voltage_plan_unavailable)
+                                state.benchmarkDevice?.voltagePlanSupported == false ->
+                                    stringResource(R.string.voltage_plan_missing_module)
+                                else -> stringResource(R.string.voltage_plan_tap_refresh)
                             },
                             modifier = Modifier.padding(8.dp),
                             style = MaterialTheme.typography.bodyMedium,
@@ -200,7 +215,10 @@ internal fun VoltageScreen(
                 for ((domain, frequencies) in systemFrequencies.toSortedMap()) {
                     item(key = "system_$domain") {
                         Column(Modifier.padding(horizontal = 7.dp, vertical = 4.dp)) {
-                            Text("PDP$domain · 系统频点 MHz", style = MaterialTheme.typography.titleSmall)
+                            Text(
+                                stringResource(R.string.voltage_system_frequencies, domain),
+                                style = MaterialTheme.typography.titleSmall,
+                            )
                             Text(
                                 frequencies.asReversed().joinToString(" · ") { decimal(it / 1000.0) },
                                 style = MaterialTheme.typography.bodySmall.tabular(),
@@ -250,11 +268,12 @@ internal fun VoltageScreen(
 
 private data class VoltageTable(val domain: Int, val levels: List<Level>, val baseline: Map<Int, Level>)
 
+@Composable
 private fun planCdtState(device: DevicePlan): Pair<String, Tone> {
-    if (device.cdtPendingReboot) return "CDT 已写 · 待重启" to Tone.WARNING
+    if (device.cdtPendingReboot) return stringResource(R.string.cdt_status_pending_reboot) to Tone.WARNING
     val baseline = device.baseline
     if (device.baselineSource != BaselineSource.PERSISTED || baseline == null) {
-        return "CDT 已写 · 效果未确认" to Tone.INFO
+        return stringResource(R.string.cdt_status_unconfirmed) to Tone.INFO
     }
     val deltas = device.current.zip(baseline).mapNotNull { (current, stock) ->
         val live = current.millivolts ?: return@mapNotNull null
@@ -262,9 +281,10 @@ private fun planCdtState(device: DevicePlan): Pair<String, Tone> {
         live - original
     }
     return when {
-        deltas.any { it < 0 } && deltas.none { it > 0 } -> "CDT 已写 · 计划电压下降" to Tone.POSITIVE
-        deltas.any { it != 0 } -> "CDT 已写 · 计划电压有变化" to Tone.INFO
-        else -> "CDT 已写 · 计划电压无变化" to Tone.WARNING
+        deltas.any { it < 0 } && deltas.none { it > 0 } ->
+            stringResource(R.string.cdt_status_voltage_dropped) to Tone.POSITIVE
+        deltas.any { it != 0 } -> stringResource(R.string.cdt_status_voltage_changed) to Tone.INFO
+        else -> stringResource(R.string.cdt_status_voltage_unchanged) to Tone.WARNING
     }
 }
 
@@ -287,13 +307,16 @@ private fun CdtToolbar(
     FlowRow(
         modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 2.dp),
         horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
         itemVerticalAlignment = Alignment.CenterVertically,
     ) {
         Box(Modifier.weight(1f).width(IntrinsicSize.Max)) {
             StatusPill(status, tone)
         }
         if (!cdtWritten && !cdtUncertain) {
-            FilledTonalButton(onClick = onBackupCdt, enabled = !busy) { Text("备份 CDT") }
+            FilledTonalButton(onClick = onBackupCdt, enabled = !busy) {
+                Text(stringResource(R.string.cdt_backup_button))
+            }
         }
         val actionState = if (cdtState == PlanState.STOCK_UNMODIFIED &&
             device?.state == PlanState.EXTERNAL_RUNTIME
@@ -301,22 +324,32 @@ private fun CdtToolbar(
         when (actionState) {
             PlanState.STOCK_UNMODIFIED -> {
                 if (canEnable) {
-                    Button(onClick = onAskEnable, enabled = !busy) { Text("开启降压") }
+                    Button(onClick = onAskEnable, enabled = !busy) {
+                        Text(stringResource(R.string.cdt_enable_button))
+                    }
                 }
             }
             PlanState.CDT_WRITTEN ->
-                FilledTonalButton(onClick = onAskRestore, enabled = !busy) { Text("还原原厂") }
+                FilledTonalButton(onClick = onAskRestore, enabled = !busy) {
+                    Text(stringResource(R.string.cdt_restore_stock_button))
+                }
             PlanState.CDT_RECOVERY_REQUIRED ->
-                Button(onClick = onAskRestore, enabled = !busy) { Text("还原分区") }
+                Button(onClick = onAskRestore, enabled = !busy) {
+                    Text(stringResource(R.string.cdt_restore_partition_button))
+                }
             PlanState.EXTERNAL_RUNTIME -> {
-                Button(onClick = onRebootNow, enabled = !busy) { Text("重启") }
+                Button(onClick = onRebootNow, enabled = !busy) { Text(stringResource(R.string.action_reboot)) }
                 if (cdtWritten || canRestoreWithoutPlan || device?.hasCdtBackup == true) {
-                    FilledTonalButton(onClick = onAskRestore, enabled = !busy) { Text("还原 CDT") }
+                    FilledTonalButton(onClick = onAskRestore, enabled = !busy) {
+                        Text(stringResource(R.string.cdt_restore_button))
+                    }
                 }
             }
             PlanState.CORRUPT_CDT, null -> {
                 if (!cdtUncertain && canRestoreWithoutPlan) {
-                    FilledTonalButton(onClick = onAskRestore, enabled = !busy) { Text("还原 CDT") }
+                    FilledTonalButton(onClick = onAskRestore, enabled = !busy) {
+                        Text(stringResource(R.string.cdt_restore_button))
+                    }
                 }
             }
         }
@@ -413,9 +446,12 @@ private fun VoltageChartCard(
         color = chartBackground,
     ) {
         Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text("频率与电压", Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
-                if (estimated) Text("SCMI 估算", style = MaterialTheme.typography.labelSmall)
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(stringResource(R.string.voltage_chart_title), Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
+                if (estimated) Text(stringResource(R.string.voltage_chart_estimated), style = MaterialTheme.typography.labelSmall)
             }
 
             PlanChart(traceColors)
@@ -425,12 +461,14 @@ private fun VoltageChartCard(
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
                 verticalArrangement = Arrangement.spacedBy(2.dp),
             ) {
+                val stockLegend = stringResource(R.string.voltage_legend_stock)
+                val currentLegend = stringResource(R.string.voltage_legend_current)
                 for ((domain, series) in traces.groupBy(VoltageTrace::domain)) {
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                         Text("PDP$domain", color = colors.getValue(domain), style = MaterialTheme.typography.labelMedium)
                         for (trace in series) {
                             ChartLegend(
-                                if (trace.original) "原厂" else "当前",
+                                if (trace.original) stockLegend else currentLegend,
                                 traceColors.getValue(trace),
                                 dashed = trace.original,
                             )
@@ -459,8 +497,9 @@ private fun PlanChart(traceColors: Map<VoltageTrace, Color>) {
             Text("${decimal(lowMv / 1000.0, 2)} V", style = labelStyle)
         }
         Column(Modifier.weight(1f)) {
+            val chartDescription = stringResource(R.string.voltage_chart_description)
             Canvas(Modifier.fillMaxWidth().height(chartHeight).semantics {
-                contentDescription = "各核心簇的频率与电压曲线"
+                contentDescription = chartDescription
             }) {
                 val inset = 3.dp.toPx()
                 val width = (size.width - 2 * inset).coerceAtLeast(0f)
@@ -564,13 +603,20 @@ private data class VoltageTableLayout(
     } else fullLines
 }
 
-private fun voltageTableRows(table: VoltageTable, showPower: Boolean): List<VoltageRowValues> = buildList {
+private fun voltageTableRows(
+    table: VoltageTable,
+    showPower: Boolean,
+    powerHeading: String,
+    currentHeading: String,
+    voltageHeading: String,
+    stockHeading: String,
+): List<VoltageRowValues> = buildList {
     val heading = when {
-        showPower -> "估算功耗 mW"
-        table.baseline.isNotEmpty() -> "当前"
-        else -> "电压 mV"
+        showPower -> powerHeading
+        table.baseline.isNotEmpty() -> currentHeading
+        else -> voltageHeading
     }
-    add(VoltageRowValues("MHz", heading, "原厂", "ΔmV"))
+    add(VoltageRowValues("MHz", heading, stockHeading, "ΔmV"))
     for (level in table.levels) {
         val current = level.millivolts
         val original = table.baseline[level.khz]?.millivolts
@@ -592,7 +638,11 @@ private fun rememberVoltageTableLayouts(tables: List<VoltageTable>, showPower: B
     val textMeasurer = rememberTextMeasurer()
     val density = LocalDensity.current
     val typography = MaterialTheme.typography
-    return remember(tables, showPower, textMeasurer, density, typography) {
+    val powerHeading = stringResource(R.string.voltage_col_power)
+    val currentHeading = stringResource(R.string.voltage_col_current)
+    val voltageHeading = stringResource(R.string.voltage_col_voltage)
+    val stockHeading = stringResource(R.string.voltage_col_stock)
+    return remember(tables, showPower, textMeasurer, density, typography, powerHeading, currentHeading, voltageHeading, stockHeading) {
         val padding = with(density) { 2 * VoltageCellPadding.roundToPx() }
         val spacing = with(density) { VoltageCellSpacing.roundToPx() }
         val valueStyle = typography.bodySmall.tabular()
@@ -603,7 +653,7 @@ private fun rememberVoltageTableLayouts(tables: List<VoltageTable>, showPower: B
         tables.map { table ->
             val comparison = table.baseline.isNotEmpty()
             val columns = if (comparison) VoltageColumn.entries else PrimaryVoltageColumns
-            val rows = voltageTableRows(table, showPower)
+            val rows = voltageTableRows(table, showPower, powerHeading, currentHeading, voltageHeading, stockHeading)
             val header = rows.first()
             val values = rows.subList(1, rows.size)
             val widths = columns.associateWith { column ->

@@ -1,6 +1,7 @@
 package io.washy.sm8750.tuner
 
 import android.content.ActivityNotFoundException
+import android.content.Context
 import android.content.Intent
 import android.os.Bundle
 import android.view.WindowManager
@@ -51,6 +52,7 @@ import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.platform.LocalUriHandler
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -81,6 +83,10 @@ class MainActivity : ComponentActivity() {
     private val updates by lazy { ViewModelProvider(this)[AppUpdatesViewModel::class.java] }
     private val installedVersion by lazy { packageManager.getPackageInfo(packageName, 0).versionName.orEmpty() }
 
+    override fun attachBaseContext(newBase: Context) {
+        super.attachBaseContext(AppLocales.wrapForActivity(newBase))
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
@@ -96,9 +102,9 @@ class MainActivity : ComponentActivity() {
                             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
                         })
                     } catch (_: ActivityNotFoundException) {
-                        Toast.makeText(this@MainActivity, "无法打开系统安装页", Toast.LENGTH_SHORT).show()
+                        Toast.makeText(this@MainActivity, getString(R.string.error_open_installer), Toast.LENGTH_SHORT).show()
                     } catch (_: SecurityException) {
-                        Toast.makeText(this@MainActivity, "无法打开系统安装页", Toast.LENGTH_SHORT).show()
+                        Toast.makeText(this@MainActivity, getString(R.string.error_open_installer), Toast.LENGTH_SHORT).show()
                     }
                 }
             }
@@ -113,6 +119,7 @@ class MainActivity : ComponentActivity() {
                 val name = preferences.getString("theme_accent", null)
                 mutableStateOf(ThemeAccent.entries.firstOrNull { it.name == name } ?: ThemeAccent.INDIGO)
             }
+            var language by remember { mutableStateOf(AppLocales.current(this@MainActivity)) }
             val dark = themeMode.isDark()
             SideEffect {
                 val bars = WindowCompat.getInsetsController(window, window.decorView)
@@ -123,7 +130,7 @@ class MainActivity : ComponentActivity() {
             val updateState by updates.state.collectAsStateWithLifecycle()
             LaunchedEffect(updateState) {
                 val message = updateState as? UpdateState.Message ?: return@LaunchedEffect
-                Toast.makeText(this@MainActivity, message.text, Toast.LENGTH_SHORT).show()
+                Toast.makeText(this@MainActivity, getString(message.textRes), Toast.LENGTH_SHORT).show()
                 updates.dismiss(message)
             }
             val diagnosticsPicker = rememberLauncherForActivityResult(
@@ -202,6 +209,7 @@ class MainActivity : ComponentActivity() {
                             themeMode = themeMode,
                             accent = accent,
                             dark = dark,
+                            language = language,
                             onThemeModeChange = {
                                 themeMode = it
                                 preferences.edit { putString("theme_mode", it.name) }
@@ -209,6 +217,10 @@ class MainActivity : ComponentActivity() {
                             onAccentChange = {
                                 accent = it
                                 preferences.edit { putString("theme_accent", it.name) }
+                            },
+                            onLanguageChange = { selected ->
+                                language = selected
+                                AppLocales.apply(this@MainActivity, selected)
                             },
                             versionName = installedVersion,
                             updateState = updateState,
@@ -219,7 +231,7 @@ class MainActivity : ComponentActivity() {
                                 try {
                                     uriHandler.openUri(url)
                                 } catch (_: IllegalArgumentException) {
-                                    Toast.makeText(this@MainActivity, "无法打开链接", Toast.LENGTH_SHORT).show()
+                                    Toast.makeText(this@MainActivity, getString(R.string.error_open_url), Toast.LENGTH_SHORT).show()
                                 }
                             },
                         )
@@ -284,31 +296,33 @@ private fun TunerApp(
     if (state.cdtLogExportComplete) {
         AlertDialog(
             onDismissRequest = onDismissCdtLogExportResult,
-            title = { Text("刷入日志已保存") },
-            text = { Text("请把保存的日志文件发给开发者排查。") },
-            confirmButton = { TextButton(onClick = onDismissCdtLogExportResult) { Text("完成") } },
+            title = { Text(stringResource(R.string.cdt_log_saved_title)) },
+            text = { Text(stringResource(R.string.cdt_log_saved_body)) },
+            confirmButton = {
+                TextButton(onClick = onDismissCdtLogExportResult) { Text(stringResource(R.string.action_done)) }
+            },
         )
     }
 
     state.cdtWriteFailurePrompt?.let { prompt ->
         AlertDialog(
             onDismissRequest = onDismissCdtWriteFailurePrompt,
-            title = { Text("无法直接写入 CDT 分区") },
+            title = { Text(stringResource(R.string.cdt_write_failed_title)) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(prompt.reason)
-                    Text("当前 CDT 分区未改动，应用已为你保留原厂备份。")
-                    Text("你可以先下载已构建好的 CDT 镜像，再通过其它渠道刷入 cdt 分区并重启；即使自行刷入，后续仍可通过本应用还原原厂分区。")
+                    Text(stringResource(prompt.reason.messageRes))
+                    Text(stringResource(R.string.cdt_write_failed_untouched))
+                    Text(stringResource(R.string.cdt_write_failed_guidance))
                 }
             },
             confirmButton = {
                 Button(onClick = {
                     onDismissCdtWriteFailurePrompt()
                     onExportBuiltCdt()
-                }) { Text("下载已构建 CDT") }
+                }) { Text(stringResource(R.string.cdt_download_built)) }
             },
             dismissButton = {
-                TextButton(onClick = onDismissCdtWriteFailurePrompt) { Text("关闭") }
+                TextButton(onClick = onDismissCdtWriteFailurePrompt) { Text(stringResource(R.string.action_close)) }
             },
         )
     }
@@ -317,47 +331,38 @@ private fun TunerApp(
         val built = result.kind == CdtImageExportKind.BUILT_ENABLED
         AlertDialog(
             onDismissRequest = onDismissCdtBackupResult,
-            title = { Text(if (built) "已构建 CDT 已保存" else "CDT 分区已备份") },
+            title = { Text(stringResource(if (built) R.string.cdt_built_saved_title else R.string.cdt_backup_saved_title)) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(
-                        if (built) {
-                            "含 Key 7 = 1 的完整 CDT 镜像已保存到所选位置。应用已保留原厂备份，请通过其它渠道将该镜像刷入 cdt 分区并重启生效；后续仍可通过本应用还原。"
-                        } else {
-                            "当前 CDT 完整镜像已保存到所选位置。"
-                        },
-                    )
+                    Text(stringResource(if (built) R.string.cdt_built_saved_body else R.string.cdt_backup_saved_body))
                     result.displayName?.let { Text(it, fontWeight = FontWeight.Bold) }
                     Text("SHA-256:\n${result.sha256}", style = MaterialTheme.typography.labelSmall)
                 }
             },
-            confirmButton = { TextButton(onClick = onDismissCdtBackupResult) { Text("完成") } },
+            confirmButton = {
+                TextButton(onClick = onDismissCdtBackupResult) { Text(stringResource(R.string.action_done)) }
+            },
         )
     }
 
     state.rebootPrompt?.let { prompt ->
-        val title = if (prompt == RebootPrompt.ENABLED_CDT) "CDT 写入成功" else "CDT 还原成功"
-        val body = if (prompt == RebootPrompt.ENABLED_CDT) {
-            "分区校验通过。重启后可检查电压计划是否变化。"
-        } else {
-            "分区已还原并校验，需要重启恢复原厂电压。"
-        }
+        val enabled = prompt == RebootPrompt.ENABLED_CDT
         AlertDialog(
             onDismissRequest = onDismissReboot,
-            title = { Text(title) },
-            text = { Text(body) },
-            confirmButton = { Button(onClick = onRebootNow) { Text("立即重启") } },
-            dismissButton = { TextButton(onClick = onDismissReboot) { Text("稍后重启") } },
+            title = { Text(stringResource(if (enabled) R.string.cdt_reboot_enabled_title else R.string.cdt_reboot_restored_title)) },
+            text = { Text(stringResource(if (enabled) R.string.cdt_reboot_enabled_body else R.string.cdt_reboot_restored_body)) },
+            confirmButton = { Button(onClick = onRebootNow) { Text(stringResource(R.string.action_reboot_now)) } },
+            dismissButton = { TextButton(onClick = onDismissReboot) { Text(stringResource(R.string.action_reboot_later)) } },
         )
     }
 
     if (state.pendingRestoreNoBackup) {
         AlertDialog(
             onDismissRequest = onDismissRestoreNoBackup,
-            title = { Text("未找到原厂备份") },
-            text = { Text("该机在安装本应用前已含 Key 7。是否直接移除 Key 7（或还原空分区）？") },
-            confirmButton = { Button(onClick = onRestoreFallbackClean) { Text("确认清理") } },
-            dismissButton = { TextButton(onClick = onDismissRestoreNoBackup) { Text("取消") } },
+            title = { Text(stringResource(R.string.cdt_no_backup_title)) },
+            text = { Text(stringResource(R.string.cdt_no_backup_body)) },
+            confirmButton = { Button(onClick = onRestoreFallbackClean) { Text(stringResource(R.string.action_confirm_clean)) } },
+            dismissButton = { TextButton(onClick = onDismissRestoreNoBackup) { Text(stringResource(R.string.action_cancel)) } },
         )
     }
 
@@ -367,33 +372,37 @@ private fun TunerApp(
                 containerColor = MaterialTheme.colorScheme.surfaceContainer,
                 tonalElevation = 0.dp,
             ) {
+                val voltageLabel = stringResource(R.string.nav_voltage)
+                val benchmarkLabel = stringResource(R.string.nav_benchmark)
+                val logsLabel = stringResource(R.string.nav_logs)
+                val settingsLabel = stringResource(R.string.nav_settings)
                 NavigationBarItem(
                     selected = tab == 0,
                     onClick = { tab = 0 },
                     alwaysShowLabel = false,
-                    icon = { NavIcon("电压") { VoltageNavIcon() } },
-                    label = { Text("电压") },
+                    icon = { NavIcon(voltageLabel) { VoltageNavIcon() } },
+                    label = { Text(voltageLabel) },
                 )
                 NavigationBarItem(
                     selected = tab == 1,
                     onClick = { tab = 1 },
                     alwaysShowLabel = false,
-                    icon = { NavIcon("烤机") { BenchmarkNavIcon() } },
-                    label = { Text("烤机") },
+                    icon = { NavIcon(benchmarkLabel) { BenchmarkNavIcon() } },
+                    label = { Text(benchmarkLabel) },
                 )
                 NavigationBarItem(
                     selected = tab == 2,
                     onClick = { tab = 2 },
                     alwaysShowLabel = false,
-                    icon = { NavIcon("日志") { CrashLogNavIcon() } },
-                    label = { Text("日志") },
+                    icon = { NavIcon(logsLabel) { CrashLogNavIcon() } },
+                    label = { Text(logsLabel) },
                 )
                 NavigationBarItem(
                     selected = tab == 3,
                     onClick = { tab = 3 },
                     alwaysShowLabel = false,
-                    icon = { NavIcon("设置") { SettingsNavIcon() } },
-                    label = { Text("设置") },
+                    icon = { NavIcon(settingsLabel) { SettingsNavIcon() } },
+                    label = { Text(settingsLabel) },
                 )
             }
         },
@@ -424,13 +433,13 @@ private fun TunerApp(
                                         TextButton(
                                             onClick = onExportBuiltCdt,
                                             enabled = state.operation == null,
-                                        ) { Text("下载已构建 CDT") }
+                                        ) { Text(stringResource(R.string.cdt_download_built)) }
                                     }
                                     if (state.cdtFailureFeedback) {
                                         TextButton(
                                             onClick = onExportCdtFailureLog,
                                             enabled = state.operation == null,
-                                        ) { Text("导出完整刷入日志") }
+                                        ) { Text(stringResource(R.string.cdt_export_failure_log)) }
                                     }
                                 }
                             }
@@ -442,7 +451,7 @@ private fun TunerApp(
                         onClick = onExportCdtFailureLog,
                         enabled = state.operation == null,
                         modifier = Modifier.padding(horizontal = 16.dp),
-                    ) { Text("导出上次刷入失败日志") }
+                    ) { Text(stringResource(R.string.cdt_export_last_failure_log)) }
                 }
                 Box(Modifier.weight(1f)) {
                     if (tab == 0) {

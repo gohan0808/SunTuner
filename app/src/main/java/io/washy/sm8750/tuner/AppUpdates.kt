@@ -7,6 +7,7 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.os.Environment
+import androidx.annotation.StringRes
 import androidx.core.content.FileProvider
 import androidx.core.content.edit
 import androidx.core.net.toUri
@@ -33,12 +34,12 @@ internal sealed interface UpdateState {
     data object Idle : UpdateState
     data object Checking : UpdateState
     data object StartingDownload : UpdateState
-    enum class Message(val text: String) : UpdateState {
-        UP_TO_DATE("已是最新版本"),
-        CHECK_FAILED("检查更新失败，请稍后重试"),
-        DOWNLOAD_STARTED("已开始下载更新"),
-        DOWNLOAD_INTERRUPTED("下载未完成，请重试"),
-        DOWNLOAD_FAILED("无法开始下载，请稍后重试"),
+    enum class Message(@param:StringRes val textRes: Int) : UpdateState {
+        UP_TO_DATE(R.string.update_up_to_date),
+        CHECK_FAILED(R.string.update_check_failed),
+        DOWNLOAD_STARTED(R.string.update_download_started),
+        DOWNLOAD_INTERRUPTED(R.string.update_download_interrupted),
+        DOWNLOAD_FAILED(R.string.update_download_failed),
     }
     data class Available(val version: String, val notes: String, val apkUrl: String) : UpdateState {
         val apkName: String get() = apkUrl.substringAfterLast('/')

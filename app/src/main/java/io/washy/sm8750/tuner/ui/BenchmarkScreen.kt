@@ -43,11 +43,13 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import io.washy.sm8750.tuner.BENCHMARK_DURATIONS_SECONDS
@@ -55,6 +57,7 @@ import io.washy.sm8750.tuner.BenchmarkDevice
 import io.washy.sm8750.tuner.CORE_PRESETS
 import io.washy.sm8750.tuner.FrequencyMode
 import io.washy.sm8750.tuner.Operation
+import io.washy.sm8750.tuner.R
 import io.washy.sm8750.tuner.ScreenState
 import io.washy.sm8750.tuner.WorkloadKind
 import io.washy.sm8750.tuner.domainFor
@@ -90,10 +93,10 @@ internal fun BenchmarkScreen(
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Text("烤机", Modifier.weight(1f), style = MaterialTheme.typography.headlineMedium)
+            Text(stringResource(R.string.benchmark_title), Modifier.weight(1f), style = MaterialTheme.typography.headlineMedium)
             if (batteryTemp != null) {
                 Text(
-                    "电池 ${decimal(batteryTemp / 10.0)} °C",
+                    stringResource(R.string.benchmark_battery_temp, decimal(batteryTemp / 10.0)),
                     style = MaterialTheme.typography.labelMedium.tabular(),
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -121,37 +124,58 @@ internal fun BenchmarkScreen(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(3.dp),
                         ) {
-                            Text("时长", style = MaterialTheme.typography.titleSmall)
+                            Text(stringResource(R.string.benchmark_duration), style = MaterialTheme.typography.titleSmall)
                             FlowRow(
                                 modifier = Modifier.weight(1f),
                                 horizontalArrangement = Arrangement.spacedBy(3.dp, Alignment.End),
+                                verticalArrangement = Arrangement.spacedBy(3.dp),
                             ) {
                                 for (seconds in BENCHMARK_DURATIONS_SECONDS) {
-                                    Choice("$seconds 秒", state.durationSeconds == seconds, editable,
-                                        { onDuration(seconds) }, Modifier.widthIn(min = 60.dp))
+                                    Choice(
+                                        stringResource(R.string.benchmark_seconds, seconds),
+                                        state.durationSeconds == seconds,
+                                        editable,
+                                        { onDuration(seconds) },
+                                        Modifier.widthIn(min = 60.dp),
+                                    )
                                 }
                             }
                         }
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(3.dp)) {
                             val threadCount = state.threads.toIntOrNull() ?: state.cores.size.coerceAtLeast(1)
-                            Text("线程", Modifier.weight(1f), style = MaterialTheme.typography.titleSmall)
-                            Choice("−", false, editable && threadCount > state.cores.size.coerceAtLeast(1),
-                                { onThreads((threadCount - 1).toString()) }, Modifier.width(48.dp), "减少线程")
+                            Text(stringResource(R.string.benchmark_threads), Modifier.weight(1f), style = MaterialTheme.typography.titleSmall)
+                            Choice(
+                                "−",
+                                false,
+                                editable && threadCount > state.cores.size.coerceAtLeast(1),
+                                { onThreads((threadCount - 1).toString()) },
+                                Modifier.width(48.dp),
+                                stringResource(R.string.benchmark_threads_dec),
+                            )
                             ThreadCountField(state.threads, onThreads, editable, Modifier.width(48.dp))
-                            Choice("+", false, editable && threadCount < 32,
-                                { onThreads((threadCount + 1).toString()) }, Modifier.width(48.dp), "增加线程")
+                            Choice(
+                                "+",
+                                false,
+                                editable && threadCount < 32,
+                                { onThreads((threadCount + 1).toString()) },
+                                Modifier.width(48.dp),
+                                stringResource(R.string.benchmark_threads_inc),
+                            )
                         }
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(3.dp),
                         ) {
-                            Text("调频", style = MaterialTheme.typography.titleSmall)
+                            Text(stringResource(R.string.benchmark_freq_mode), style = MaterialTheme.typography.titleSmall)
                             FlowRow(
                                 modifier = Modifier.weight(1f),
                                 horizontalArrangement = Arrangement.spacedBy(3.dp, Alignment.End),
+                                verticalArrangement = Arrangement.spacedBy(3.dp),
                             ) {
                                 for ((mode, label) in listOf(
-                                    FrequencyMode.SYSTEM to "系统", FrequencyMode.MAX to "性能", FrequencyMode.FIXED to "锁频",
+                                    FrequencyMode.SYSTEM to stringResource(R.string.freq_mode_system),
+                                    FrequencyMode.MAX to stringResource(R.string.freq_mode_max),
+                                    FrequencyMode.FIXED to stringResource(R.string.freq_mode_fixed),
                                 )) {
                                     Choice(label, mode == state.frequencyMode,
                                         editable && (mode != FrequencyMode.FIXED || state.benchmarkDevice?.fixedSupported != false),
@@ -172,7 +196,15 @@ internal fun BenchmarkScreen(
                             }
                         }
 
-                        SettingsMenu("负载", state.workload.label, WorkloadKind.entries, { it.label }, editable, onWorkload)
+                        val workloadLabels = WorkloadKind.entries.associateWith { stringResource(it.labelRes) }
+                        SettingsMenu(
+                            stringResource(R.string.benchmark_workload),
+                            workloadLabels.getValue(state.workload),
+                            WorkloadKind.entries,
+                            { workloadLabels.getValue(it) },
+                            editable,
+                            onWorkload,
+                        )
 
                         Button(
                             onClick = if (running) onStop else onStart,
@@ -186,7 +218,11 @@ internal fun BenchmarkScreen(
                                 SymbolIcon(TunerSymbol.PLAY, Modifier.size(18.dp))
                             }
                             Text(
-                                if (!running) "开始烤机" else if (state.loadStopping) "正在停止…" else "停止烤机",
+                                when {
+                                    !running -> stringResource(R.string.benchmark_start)
+                                    state.loadStopping -> stringResource(R.string.benchmark_stopping)
+                                    else -> stringResource(R.string.benchmark_stop)
+                                },
                                 Modifier.padding(start = 6.dp),
                             )
                         }
@@ -194,7 +230,7 @@ internal fun BenchmarkScreen(
                             val total = state.durationSeconds
                             val elapsed = state.loadPhaseElapsedSec.coerceIn(0, total)
                             Text(
-                                "$elapsed / $total 秒",
+                                stringResource(R.string.benchmark_elapsed, elapsed, total),
                                 Modifier.align(Alignment.CenterHorizontally).padding(bottom = 3.dp),
                                 style = MaterialTheme.typography.labelMedium.tabular(),
                             )
@@ -204,15 +240,21 @@ internal fun BenchmarkScreen(
             }
 
             if (online.isEmpty() && !running) {
-                item { Text("请先在电压页刷新设备信息。", Modifier.padding(horizontal = 4.dp), style = MaterialTheme.typography.bodySmall) }
+                item {
+                    Text(
+                        stringResource(R.string.benchmark_refresh_first),
+                        Modifier.padding(horizontal = 4.dp),
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                }
             }
             val run = state.lastRun
             if (run != null) {
                 item {
                     val thermal = if (run.thermalStart != null && run.thermalEnd != null) {
-                        "温控 ${run.thermalStart}→${run.thermalEnd}"
+                        stringResource(R.string.benchmark_thermal, run.thermalStart, run.thermalEnd)
                     } else null
-                    SectionHeader(title = "本次实测", subtitle = thermal)
+                    SectionHeader(title = stringResource(R.string.benchmark_last_run), subtitle = thermal)
                 }
                 item { RunKpiGrid(summary = run.summarizeStress(), run = run) }
                 item { RunTechnicalDetails(run = run) }
@@ -231,20 +273,20 @@ private fun CorePicker(online: Set<Int>, selected: Set<Int>, editable: Boolean, 
     ) {
         Column(Modifier.padding(start = 10.dp, end = 10.dp, bottom = 10.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Text("核心", Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
+                Text(stringResource(R.string.benchmark_cores), Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
                 Box {
                     TextButton(
                         onClick = { expanded = true },
                         enabled = editable,
                         contentPadding = PaddingValues(horizontal = 8.dp),
                     ) {
-                        Text("预设")
+                        Text(stringResource(R.string.benchmark_presets))
                         SymbolIcon(TunerSymbol.DOWN, Modifier.size(18.dp))
                     }
                     DropdownMenu(expanded, onDismissRequest = { expanded = false }) {
                         for (preset in CORE_PRESETS) {
                             DropdownMenuItem(
-                                text = { Text(preset.label) },
+                                text = { Text(stringResource(preset.labelRes)) },
                                 enabled = preset.cores.any { it in online },
                                 onClick = { onPreset(preset.cores); expanded = false },
                             )
@@ -301,11 +343,12 @@ private fun CoreChoice(
     modifier: Modifier = Modifier,
 ) {
     val colors = MaterialTheme.colorScheme
+    val coreDescription = if (available) "CPU$core" else stringResource(R.string.benchmark_core_offline_desc, core)
     Surface(
         selected = selected,
         onClick = onClick,
         enabled = editable && available,
-        modifier = modifier.semantics { contentDescription = if (available) "CPU$core" else "CPU$core 离线" },
+        modifier = modifier.semantics { contentDescription = coreDescription },
         shape = shape,
         color = when {
             selected -> colors.primary
@@ -329,7 +372,14 @@ private fun CoreChoice(
                 style = MaterialTheme.typography.labelLarge.tabular(),
                 fontWeight = if (selected) FontWeight.SemiBold else null,
             )
-            if (!available) Text("离线", style = MaterialTheme.typography.labelSmall)
+            if (!available) {
+                Text(
+                    stringResource(R.string.benchmark_core_offline),
+                    style = MaterialTheme.typography.labelSmall,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
         }
     }
 }
@@ -405,11 +455,12 @@ private fun ThreadCountField(value: String, onChange: (String) -> Unit, enabled:
     val shape = MaterialTheme.shapes.small
     var focused by remember { mutableStateOf(false) }
     val style = MaterialTheme.typography.labelLarge.tabular().copy(textAlign = TextAlign.Center)
+    val threadDesc = stringResource(R.string.benchmark_threads_desc)
     BasicTextField(
         value = value,
         onValueChange = onChange,
         modifier = modifier.onFocusChanged { focused = it.isFocused }
-            .semantics { contentDescription = "线程数" },
+            .semantics { contentDescription = threadDesc },
         enabled = enabled,
         singleLine = true,
         textStyle = style.copy(color = if (enabled) colors.onSurface else colors.onSurfaceVariant),

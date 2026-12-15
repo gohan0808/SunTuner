@@ -39,13 +39,16 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
 import io.washy.sm8750.tuner.CrashEntry
 import io.washy.sm8750.tuner.CrashKind
 import io.washy.sm8750.tuner.CrashLogState
+import io.washy.sm8750.tuner.R
 import io.washy.sm8750.tuner.downloadName
 import io.washy.sm8750.tuner.formattedTime
+import io.washy.sm8750.tuner.localizedSource
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -66,13 +69,13 @@ internal fun CrashLogScreen(
         if (uri != null && entry != null) onDownload(uri, entry)
     }
     Column(Modifier.fillMaxSize()) {
-        ScreenHeading("崩溃日志") {
-            TonalAction(TunerSymbol.REFRESH, "刷新日志", !state.busy, loading = state.busy, onClick = onRefresh)
+        ScreenHeading(stringResource(R.string.crash_title)) {
+            TonalAction(TunerSymbol.REFRESH, stringResource(R.string.crash_refresh_desc), !state.busy, loading = state.busy, onClick = onRefresh)
             Box {
-                TonalAction(TunerSymbol.MORE, "更多日志操作", !state.busy) { menuOpen = true }
+                TonalAction(TunerSymbol.MORE, stringResource(R.string.crash_more_desc), !state.busy) { menuOpen = true }
                 DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
                     DropdownMenuItem(
-                        text = { Text("清空日志") },
+                        text = { Text(stringResource(R.string.crash_clear_all)) },
                         onClick = {
                             menuOpen = false
                             pendingDelete = ""
@@ -97,10 +100,11 @@ internal fun CrashLogScreen(
             ) {
                 Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     LogKindIcon(CrashKind.UNKNOWN)
-                    Text("暂无可分析的崩溃记录", style = MaterialTheme.typography.titleMedium)
+                    Text(stringResource(R.string.crash_empty), style = MaterialTheme.typography.titleMedium)
                 }
             }
         } else {
+            val bootReasonLabel = stringResource(R.string.crash_source_boot_reason)
             LazyColumn(
                 contentPadding = PaddingValues(horizontal = 20.dp, vertical = 10.dp),
                 verticalArrangement = Arrangement.spacedBy(4.dp),
@@ -119,9 +123,9 @@ internal fun CrashLogScreen(
                         ) {
                             LogKindIcon(entry.kind)
                             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                                Text(entry.kind.label, style = MaterialTheme.typography.titleSmall)
+                                Text(stringResource(entry.kind.labelRes), style = MaterialTheme.typography.titleSmall)
                                 Text(
-                                    entry.source,
+                                    entry.localizedSource(bootReasonLabel),
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     style = MaterialTheme.typography.bodySmall,
                                 )
@@ -166,10 +170,13 @@ internal fun CrashLogScreen(
                     enabled = !state.busy,
                 ) {
                     SymbolIcon(TunerSymbol.DOWNLOAD)
-                    Text("下载日志", Modifier.padding(start = 8.dp))
+                    Text(stringResource(R.string.crash_download), Modifier.padding(start = 8.dp))
                 }
                 TextButton(onClick = { pendingDelete = selected.id }, enabled = !state.busy) {
-                    Text("删除", color = if (state.busy) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.error)
+                    Text(
+                        stringResource(R.string.action_delete),
+                        color = if (state.busy) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.error,
+                    )
                 }
             }
         }
@@ -179,10 +186,10 @@ internal fun CrashLogScreen(
         val clearAll = target.isEmpty()
         AlertDialog(
             onDismissRequest = { pendingDelete = null },
-            title = { Text(if (clearAll) "清空崩溃日志？" else "删除这条崩溃日志？") },
-            text = {
-                Text("将删除对应的设备崩溃日志和 SunTuner 记录，操作无法撤销。系统只读记录可能保留。")
+            title = {
+                Text(stringResource(if (clearAll) R.string.crash_confirm_clear_title else R.string.crash_confirm_delete_title))
             },
+            text = { Text(stringResource(R.string.crash_confirm_delete_body)) },
             confirmButton = {
                 TextButton(
                     onClick = {
@@ -191,9 +198,9 @@ internal fun CrashLogScreen(
                         onDelete(target.takeUnless(String::isEmpty))
                     },
                     enabled = !state.busy,
-                ) { Text(if (clearAll) "清空" else "删除") }
+                ) { Text(stringResource(if (clearAll) R.string.action_clear else R.string.action_delete)) }
             },
-            dismissButton = { TextButton(onClick = { pendingDelete = null }) { Text("取消") } },
+            dismissButton = { TextButton(onClick = { pendingDelete = null }) { Text(stringResource(R.string.action_cancel)) } },
         )
     }
 
@@ -218,9 +225,12 @@ private fun LogKindIcon(kind: CrashKind) {
 
 @Composable
 private fun CrashLogDetail(entry: CrashEntry, modifier: Modifier = Modifier) {
-    val sections = remember(entry.evidence) {
-        entry.evidence.map { record -> record.label to record.text.lineSequence().chunked(50)
-            .map { lines -> lines.joinToString("\n") }.toList() }
+    val bootReasonLabel = stringResource(R.string.crash_source_boot_reason)
+    val sections = remember(entry.evidence, bootReasonLabel) {
+        entry.evidence.map { record ->
+            record.localizedLabel(bootReasonLabel) to record.text.lineSequence().chunked(50)
+                .map { lines -> lines.joinToString("\n") }.toList()
+        }
     }
     LazyColumn(
         modifier = modifier.fillMaxWidth(),
@@ -231,15 +241,15 @@ private fun CrashLogDetail(entry: CrashEntry, modifier: Modifier = Modifier) {
             SelectionContainer {
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     CrashLogHeading(entry)
-                    entry.thread?.let { Text("线程 $it", style = MaterialTheme.typography.bodyMedium) }
-                    entry.cpu?.let { Text("执行上下文 CPU$it", style = MaterialTheme.typography.bodyMedium) }
-                    entry.frame?.let { Text("栈顶 $it", style = MaterialTheme.typography.bodyMedium) }
+                    entry.thread?.let { Text(stringResource(R.string.crash_thread, it), style = MaterialTheme.typography.bodyMedium) }
+                    entry.cpu?.let { Text(stringResource(R.string.crash_cpu, it), style = MaterialTheme.typography.bodyMedium) }
+                    entry.frame?.let { Text(stringResource(R.string.crash_frame, it), style = MaterialTheme.typography.bodyMedium) }
                     entry.detail?.let { Text(it, style = MaterialTheme.typography.bodyMedium) }
                 }
             }
         }
         if (entry.evidence.isEmpty()) {
-            item { Text("这条记录只保存了摘要。", style = MaterialTheme.typography.bodySmall) }
+            item { Text(stringResource(R.string.crash_summary_only), style = MaterialTheme.typography.bodySmall) }
         }
         for ((label, chunks) in sections) {
             item { Text(label, style = MaterialTheme.typography.titleSmall) }
@@ -254,9 +264,10 @@ private fun CrashLogDetail(entry: CrashEntry, modifier: Modifier = Modifier) {
 
 @Composable
 private fun CrashLogHeading(entry: CrashEntry) {
-    Text(entry.kind.label, style = MaterialTheme.typography.titleMedium)
+    val bootReasonLabel = stringResource(R.string.crash_source_boot_reason)
+    Text(stringResource(entry.kind.labelRes), style = MaterialTheme.typography.titleMedium)
     Text(
-        "${entry.formattedTime()} · ${entry.source}",
+        "${entry.formattedTime()} · ${entry.localizedSource(bootReasonLabel)}",
         color = MaterialTheme.colorScheme.onSurfaceVariant,
         style = MaterialTheme.typography.bodySmall,
     )

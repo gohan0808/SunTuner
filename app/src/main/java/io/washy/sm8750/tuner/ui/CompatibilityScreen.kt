@@ -3,6 +3,7 @@ package io.washy.sm8750.tuner.ui
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -23,9 +24,12 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import io.washy.sm8750.tuner.CompatibilityReport
+import io.washy.sm8750.tuner.R
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -43,8 +47,16 @@ internal fun CompatibilityScreen(
         modifier = modifier,
         topBar = {
             TopAppBar(
-                title = { Text("兼容性检测结果") },
-                navigationIcon = { TextButton(onClick = onBack, enabled = !saving) { Text("返回") } },
+                title = {
+                    Text(
+                        stringResource(R.string.compat_title),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                },
+                navigationIcon = {
+                    TextButton(onClick = onBack, enabled = !saving) { Text(stringResource(R.string.action_back)) }
+                },
             )
         },
         bottomBar = {
@@ -57,8 +69,8 @@ internal fun CompatibilityScreen(
                         Text(error, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
                     } else if (missingFiles != null) {
                         Text(
-                            if (missingFiles == 0) "兼容性包已保存"
-                            else "兼容性包已保存，有 ${missingFiles} 项未采集。详情见 diagnostics.txt。",
+                            if (missingFiles == 0) stringResource(R.string.compat_saved_all)
+                            else stringResource(R.string.compat_saved_partial, missingFiles),
                             style = MaterialTheme.typography.bodySmall,
                         )
                     }
@@ -68,7 +80,7 @@ internal fun CompatibilityScreen(
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             if (saving) ExpressiveLoadingIndicator(Modifier.size(24.dp), color = LocalContentColor.current)
-                            Text(if (saving) "正在保存…" else "保存兼容性包")
+                            Text(if (saving) stringResource(R.string.compat_saving) else stringResource(R.string.compat_save))
                         }
                     }
                 }
@@ -83,7 +95,10 @@ internal fun CompatibilityScreen(
             item {
                 Surface(shape = MaterialTheme.shapes.large, color = MaterialTheme.colorScheme.surfaceContainer) {
                     Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Text(report.model.ifBlank { "未知机型" }, style = MaterialTheme.typography.titleLarge)
+                        Text(
+                            report.model.ifBlank { stringResource(R.string.compat_unknown_model) },
+                            style = MaterialTheme.typography.titleLarge,
+                        )
                         if (report.kernel.isNotBlank()) {
                             Text(report.kernel, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
@@ -94,81 +109,85 @@ internal fun CompatibilityScreen(
                 Surface(shape = MaterialTheme.shapes.large, color = MaterialTheme.colorScheme.surfaceContainer) {
                     Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                         CompatibilityRow(
-                            "Root 采集",
-                            if (report.rootCollected) "已采集" to Tone.POSITIVE else "未采集" to Tone.WARNING,
+                            stringResource(R.string.compat_root_probe),
+                            if (report.rootCollected) stringResource(R.string.compat_collected) to Tone.POSITIVE
+                            else stringResource(R.string.compat_not_collected) to Tone.WARNING,
                         )
                         if (report.rootCollected) {
                             HorizontalDivider()
-                            CompatibilityRow("CDT 分区", when {
-                                report.recoveryPending -> "有待恢复记录" to Tone.WARNING
-                                report.cdtDisk == "legacy_v6" -> "旧版写入 · 需还原" to Tone.WARNING
-                                report.cdtDisk == "slt_enabled" -> "CDT 已写入" to Tone.INFO
-                                report.cdtDisk in setOf("empty", "stock") -> "原厂状态" to Tone.NEUTRAL
-                                report.cdtDisk == "corrupt" -> "分区数据异常" to Tone.DANGER
-                                report.cdtRead == "partition_not_found" -> "未找到分区" to Tone.WARNING
-                                else -> "无法确认" to Tone.WARNING
+                            CompatibilityRow(stringResource(R.string.compat_cdt_partition), when {
+                                report.recoveryPending -> stringResource(R.string.compat_cdt_recovery_pending) to Tone.WARNING
+                                report.cdtDisk == "legacy_v6" -> stringResource(R.string.compat_cdt_legacy) to Tone.WARNING
+                                report.cdtDisk == "slt_enabled" -> stringResource(R.string.compat_cdt_written) to Tone.INFO
+                                report.cdtDisk in setOf("empty", "stock") -> stringResource(R.string.compat_cdt_stock) to Tone.NEUTRAL
+                                report.cdtDisk == "corrupt" -> stringResource(R.string.compat_cdt_corrupt) to Tone.DANGER
+                                report.cdtRead == "partition_not_found" -> stringResource(R.string.compat_cdt_not_found) to Tone.WARNING
+                                else -> stringResource(R.string.compat_cdt_unknown) to Tone.WARNING
                             })
                             if (report.cdtLayout != null) {
                                 HorizontalDivider()
-                                CompatibilityRow("CDT 布局", when (report.cdtLayout) {
-                                    "v3_6" -> "v3 · 6 字节" to Tone.INFO
-                                    "v4_v5_7" -> "v4/v5 · 7 字节" to Tone.INFO
-                                    "v6_9" -> "v6 · 9 字节（无键）" to Tone.INFO
-                                    "v6_10" -> "v6 · 10 字节" to Tone.INFO
-                                    "v6_legacy_7" -> "旧版 v6 · 7 字节" to Tone.WARNING
-                                    else -> "未识别" to Tone.WARNING
+                                CompatibilityRow(stringResource(R.string.compat_cdt_layout), when (report.cdtLayout) {
+                                    "v3_6" -> stringResource(R.string.compat_layout_v3_6) to Tone.INFO
+                                    "v4_v5_7" -> stringResource(R.string.compat_layout_v4_v5_7) to Tone.INFO
+                                    "v6_9" -> stringResource(R.string.compat_layout_v6_9) to Tone.INFO
+                                    "v6_10" -> stringResource(R.string.compat_layout_v6_10) to Tone.INFO
+                                    "v6_legacy_7" -> stringResource(R.string.compat_layout_v6_legacy) to Tone.WARNING
+                                    else -> stringResource(R.string.compat_layout_unrecognized) to Tone.WARNING
                                 })
-                                CompatibilityRow("布局来源", when (report.cdtLayoutSource) {
-                                    "active_xbl_config" -> "活动槽 xbl_config" to Tone.INFO
-                                    "cdt_and_active_xbl_config" -> "CDT 与 xbl_config" to Tone.INFO
-                                    "cdt" -> "当前 CDT" to Tone.INFO
-                                    "platform" -> "平台信息" to Tone.INFO
-                                    "legacy_app" -> "旧版 SunTuner" to Tone.WARNING
-                                    else -> "无" to Tone.WARNING
+                                CompatibilityRow(stringResource(R.string.compat_layout_source), when (report.cdtLayoutSource) {
+                                    "active_xbl_config" -> stringResource(R.string.compat_source_xbl_config) to Tone.INFO
+                                    "cdt_and_active_xbl_config" -> stringResource(R.string.compat_source_cdt_and_xbl) to Tone.INFO
+                                    "cdt" -> stringResource(R.string.compat_source_cdt) to Tone.INFO
+                                    "platform" -> stringResource(R.string.compat_source_platform) to Tone.INFO
+                                    "legacy_app" -> stringResource(R.string.compat_source_legacy_app) to Tone.WARNING
+                                    else -> stringResource(R.string.compat_source_none) to Tone.WARNING
                                 })
-                                CompatibilityRow("布局校验", when (report.cdtLayoutCheck) {
-                                    "restore_required" -> "需先还原" to Tone.WARNING
-                                    "ambiguous" -> "模板不唯一" to Tone.WARNING
-                                    "unavailable" -> "固件不可读" to Tone.WARNING
-                                    "no_match" -> "无匹配模板" to Tone.WARNING
-                                    "no_space" -> "没有足够空间" to Tone.WARNING
+                                CompatibilityRow(stringResource(R.string.compat_layout_check), when (report.cdtLayoutCheck) {
+                                    "restore_required" -> stringResource(R.string.compat_check_restore_required) to Tone.WARNING
+                                    "ambiguous" -> stringResource(R.string.compat_check_ambiguous) to Tone.WARNING
+                                    "unavailable" -> stringResource(R.string.compat_check_unavailable) to Tone.WARNING
+                                    "no_match" -> stringResource(R.string.compat_check_no_match) to Tone.WARNING
+                                    "no_space" -> stringResource(R.string.compat_check_no_space) to Tone.WARNING
                                     "confirmed" -> when {
-                                        report.cdtLayoutCanEnable -> "符合写入布局" to Tone.POSITIVE
-                                        report.cdtDisk == "slt_enabled" -> "已解析" to Tone.INFO
-                                        else -> "没有足够空间" to Tone.WARNING
+                                        report.cdtLayoutCanEnable -> stringResource(R.string.compat_check_confirmed) to Tone.POSITIVE
+                                        report.cdtDisk == "slt_enabled" -> stringResource(R.string.compat_check_parsed) to Tone.INFO
+                                        else -> stringResource(R.string.compat_check_no_space) to Tone.WARNING
                                     }
-                                    else -> "布局未确认" to Tone.WARNING
+                                    else -> stringResource(R.string.compat_check_unconfirmed) to Tone.WARNING
                                 })
                             }
                             HorizontalDivider()
-                            CompatibilityRow("CDT 只读标记", when {
-                                "1" in report.readOnlyFlags -> "检测到只读" to Tone.WARNING
-                                "0" in report.readOnlyFlags -> "未发现只读标记" to Tone.NEUTRAL
-                                else -> "无法读取" to Tone.WARNING
+                            CompatibilityRow(stringResource(R.string.compat_cdt_ro), when {
+                                "1" in report.readOnlyFlags -> stringResource(R.string.compat_ro_detected) to Tone.WARNING
+                                "0" in report.readOnlyFlags -> stringResource(R.string.compat_ro_none) to Tone.NEUTRAL
+                                else -> stringResource(R.string.compat_ro_unreadable) to Tone.WARNING
                             })
                             if (report.basebandGuardActive) {
                                 HorizontalDivider()
-                                CompatibilityRow("内核写保护", "检测到 baseband_guard" to Tone.WARNING)
+                                CompatibilityRow(
+                                    stringResource(R.string.compat_kernel_wp),
+                                    stringResource(R.string.compat_bbg_detected) to Tone.WARNING,
+                                )
                             }
                             HorizontalDivider()
-                            CompatibilityRow("SCMI 接口", when (report.scmiBus) {
-                                "present" -> "已发现" to Tone.INFO
-                                "unavailable" -> "未发现" to Tone.WARNING
-                                else -> "未知" to Tone.NEUTRAL
+                            CompatibilityRow(stringResource(R.string.compat_scmi), when (report.scmiBus) {
+                                "present" -> stringResource(R.string.compat_scmi_present) to Tone.INFO
+                                "unavailable" -> stringResource(R.string.compat_scmi_unavailable) to Tone.WARNING
+                                else -> stringResource(R.string.compat_unknown) to Tone.NEUTRAL
                             })
                             HorizontalDivider()
-                            CompatibilityRow("SELinux", when (report.selinuxMode) {
-                                "Enforcing" -> "强制模式" to Tone.INFO
-                                "Permissive" -> "宽容模式" to Tone.WARNING
-                                "Disabled" -> "已关闭" to Tone.WARNING
-                                else -> "未知" to Tone.NEUTRAL
+                            CompatibilityRow(stringResource(R.string.compat_selinux), when (report.selinuxMode) {
+                                "Enforcing" -> stringResource(R.string.compat_selinux_enforcing) to Tone.INFO
+                                "Permissive" -> stringResource(R.string.compat_selinux_permissive) to Tone.WARNING
+                                "Disabled" -> stringResource(R.string.compat_selinux_disabled) to Tone.WARNING
+                                else -> stringResource(R.string.compat_unknown) to Tone.NEUTRAL
                             })
                         } else {
-                            Text("已保留机型和内核信息。检查 Root 授权后可重新检测。", style = MaterialTheme.typography.bodySmall)
+                            Text(stringResource(R.string.compat_no_root_hint), style = MaterialTheme.typography.bodySmall)
                         }
                         if (report.rootCollected) {
                             Text(
-                                "保存时会采集活动槽的 uefi、xbl、xbl_config 和可读的内核配置。",
+                                stringResource(R.string.compat_archive_hint),
                                 style = MaterialTheme.typography.bodySmall,
                             )
                         }
@@ -181,12 +200,13 @@ internal fun CompatibilityScreen(
 
 @Composable
 private fun CompatibilityRow(label: String, status: Pair<String, Tone>) {
-    Row(
+    FlowRow(
         Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
-        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+        itemVerticalAlignment = Alignment.CenterVertically,
     ) {
-        Text(label, Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
+        Text(label, Modifier.padding(end = 12.dp), style = MaterialTheme.typography.bodyMedium)
         StatusPill(status.first, status.second)
     }
 }
