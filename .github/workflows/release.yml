@@ -51,7 +51,7 @@ jobs:
         with:
           path: kernel/out
           # v3 缓存键：包含 sm8750 + sm8850 (android16-5-4k & android16-6-4k)
-          key: suntuner-ko-v3-gki6.6.${{ inputs.sublevel || '118' }}-ab16143355-${{ hashFiles('kernel/src/**') }}
+          key: suntuner-ko-v3-gki6.6.${{ inputs.sublevel || '118' }}-ab16143355-${{ hashFiles('kernel/**') }}
 
       - name: Install kernel build dependencies
         if: steps.ko-cache.outputs.cache-hit != 'true'
