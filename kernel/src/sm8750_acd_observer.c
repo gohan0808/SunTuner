@@ -43,6 +43,9 @@ static int collect_snapshot(char *buf, const struct kernel_param *kp)
 	u32 *words;
 	int rc = -EFAULT;
 
+	if (pdp > 1)
+		return -EINVAL;
+
 	regs = ioremap_wc(PDP_APNS_SHARED, 0x278);
 	if (!regs)
 		return -ENOMEM;
@@ -79,7 +82,7 @@ static const struct kernel_param_ops snapshot_ops = {
 	.get = collect_snapshot,
 };
 
-module_param_cb(snapshot, &snapshot_ops, NULL, 0444);
+module_param_cb(snapshot, &snapshot_ops, NULL, 0400);
 
 static int __init sm8750_acd_observer_init(void)
 {

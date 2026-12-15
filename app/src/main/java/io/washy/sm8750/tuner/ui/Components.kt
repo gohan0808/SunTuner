@@ -5,8 +5,8 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -30,13 +30,15 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import io.washy.sm8750.tuner.PlanState
 import io.washy.sm8750.tuner.R
 import java.util.Locale
 
@@ -64,7 +66,7 @@ internal fun listSegmentShape(index: Int, count: Int): RoundedCornerShape {
     return RoundedCornerShape(top, top, bottom, bottom)
 }
 
-internal enum class TunerSymbol { REFRESH, SHIELD, MORE, DOWN, NEXT, PLAY, DOWNLOAD, ALERT, CHIP, DISPLAY }
+internal enum class TunerSymbol { REFRESH, SHIELD, MORE, DOWN, UP, NEXT, PLAY, DOWNLOAD, ALERT, CHIP, DISPLAY }
 
 @Composable
 internal fun TonalAction(
@@ -120,6 +122,7 @@ internal fun SymbolIcon(symbol: TunerSymbol, modifier: Modifier = Modifier, colo
             }
             TunerSymbol.MORE -> listOf(.23f, .50f, .77f).forEach { drawCircle(color, width * .68f, point(.5f, it)) }
             TunerSymbol.DOWN -> line(listOf(point(.28f, .4f), point(.50f, .63f), point(.72f, .4f)))
+            TunerSymbol.UP -> line(listOf(point(.28f, .60f), point(.50f, .37f), point(.72f, .60f)))
             TunerSymbol.NEXT -> line(listOf(point(.38f, .28f), point(.62f, .50f), point(.38f, .72f)))
             TunerSymbol.PLAY -> line(listOf(point(.29f, .17f), point(.83f, .50f), point(.29f, .83f)), closed = true, filled = true)
             TunerSymbol.DOWNLOAD -> {
@@ -183,24 +186,22 @@ internal fun StatusPill(text: String, tone: Tone, modifier: Modifier = Modifier)
 }
 
 @Composable
-internal fun SectionHeader(
+internal fun GroupSectionLabel(
     title: String,
-    subtitle: String? = null,
-    trailing: (@Composable () -> Unit)? = null,
+    modifier: Modifier = Modifier,
 ) {
-    Row(
-        Modifier.fillMaxWidth().padding(horizontal = 2.dp, vertical = 2.dp),
-        horizontalArrangement = Arrangement.SpaceBetween,
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            Text(title, style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold))
-            if (subtitle != null) {
-                Text(subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            }
-        }
-        if (trailing != null) trailing()
-    }
+    Text(
+        text = title,
+        modifier = modifier.padding(start = 4.dp, top = 6.dp, bottom = 4.dp),
+        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+        color = MaterialTheme.colorScheme.primary,
+    )
+}
+
+@Composable
+internal fun containerHeightFraction(fraction: Float, fallback: Dp = 480.dp): Dp {
+    val heightPx = LocalWindowInfo.current.containerSize.height
+    return if (heightPx > 0) with(LocalDensity.current) { (heightPx * fraction).toDp() } else fallback
 }
 
 @Composable
@@ -219,17 +220,21 @@ internal fun MetricTile(
         tonalElevation = 1.dp,
     ) {
         Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+            FlowRow(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+                itemVerticalAlignment = Alignment.CenterVertically,
+            ) {
                 Text(
                     label,
                     style = MaterialTheme.typography.labelMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f, fill = false),
+                    modifier = Modifier.padding(end = if (deltaText != null) 4.dp else 0.dp),
                 )
                 if (deltaText != null) {
-                    Spacer(Modifier.padding(horizontal = 2.dp))
                     StatusPill(deltaText, deltaTone)
                 }
             }
@@ -250,14 +255,6 @@ internal fun MetricTile(
             }
         }
     }
-}
-
-internal fun planStateTag(state: PlanState): Pair<String, Tone> = when (state) {
-    PlanState.STOCK_UNMODIFIED -> "原厂 CDT" to Tone.NEUTRAL
-    PlanState.CDT_WRITTEN -> "CDT 已写入" to Tone.POSITIVE
-    PlanState.CDT_RECOVERY_REQUIRED -> "CDT 与备份不一致" to Tone.DANGER
-    PlanState.EXTERNAL_RUNTIME -> "外部运行时校准" to Tone.DANGER
-    PlanState.CORRUPT_CDT -> "CDT 分区异常" to Tone.DANGER
 }
 
 internal fun decimal(value: Double, digits: Int = 1): String = String.format(Locale.ROOT, "%.${digits}f", value)

@@ -7,6 +7,7 @@ import android.provider.OpenableColumns
 import android.system.Os
 import android.util.AtomicFile
 import android.util.Base64
+import androidx.annotation.StringRes
 import java.io.File
 import java.io.OutputStream
 import java.nio.file.Files
@@ -16,7 +17,9 @@ import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.runInterruptible
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.job
 import kotlinx.coroutines.withContext
 
 internal class LoadControl {
@@ -36,6 +39,9 @@ internal class LoadControl {
     }
 
     @Synchronized
+    fun isStopped(): Boolean = stopRequested
+
+    @Synchronized
     fun detach() {
         stdin = null
     }
@@ -47,42 +53,6 @@ internal class LoadControl {
         stdin = null
     }
 }
-
-internal class MissingCdtBackupException(message: String) : IllegalStateException(message)
-internal enum class CdtOutcome { VERIFIED, UNCHANGED, ROLLED_BACK, UNKNOWN }
-
-internal data class CdtPartition(
-    val bootId: String,
-    val disk: String,
-    val backupStatus: String,
-    val standalone: Boolean = false,
-    val layoutCanEnable: Boolean = false,
-    val pendingReboot: Boolean = false,
-) {
-    val state: PlanState?
-        get() = when {
-            disk == "legacy_v6" || backupStatus == "mismatch" -> PlanState.CDT_RECOVERY_REQUIRED
-            disk == "corrupt" || backupStatus == "invalid" -> PlanState.CORRUPT_CDT
-            disk == "slt_enabled" -> PlanState.CDT_WRITTEN
-            disk == "empty" || disk == "stock" -> PlanState.STOCK_UNMODIFIED
-            else -> null
-        }
-
-    val canRestore: Boolean
-        get() = disk in setOf("slt_enabled", "legacy_v6") || backupStatus in setOf("match", "enabled_match", "mismatch")
-
-    val canEnableWithoutPlan: Boolean
-        get() = standalone && disk == "empty" && layoutCanEnable && state == PlanState.STOCK_UNMODIFIED
-}
-
-internal data class CdtOperationResult(
-    val outcome: CdtOutcome,
-    val partitionChanged: Boolean,
-    val partition: CdtPartition?,
-    val plan: DevicePlan?,
-    val message: String?,
-    val logSaved: Boolean,
-)
 
 private class CdtCommandTrace(val output: String, val exitCode: Int?, val failure: Exception?) {
     fun field(name: String, delimiter: String = "="): String? =
@@ -98,9 +68,11 @@ internal class RootBackend(private val context: Context) {
         File(context.filesDir, "backend").also { installAssets("backend", it) }
     }
 
+    private fun str(@StringRes id: Int, vararg args: Any): String = context.localizedString(id, *args)
+
     private fun installAssets(assetPath: String, directory: File) {
-        if (directory.isFile) check(directory.delete()) { "无法替换 Root 后端文件 $assetPath" }
-        check(directory.isDirectory || directory.mkdirs()) { "无法准备 Root 后端 $assetPath" }
+        if (directory.isFile) check(directory.delete()) { str(R.string.error_replace_backend, assetPath) }
+        check(directory.isDirectory || directory.mkdirs()) { str(R.string.error_prepare_backend, assetPath) }
 
         val assets = context.assets
         val names = checkNotNull(assets.list(assetPath)).toSet()
@@ -119,17 +91,19 @@ internal class RootBackend(private val context: Context) {
                 assets.open(path).use { input ->
                     temporary.outputStream().use { output -> input.copyTo(output) }
                 }
-                check(temporary.renameTo(destination)) { "无法准备 Root 后端文件 $path" }
+                check(temporary.renameTo(destination)) { str(R.string.error_prepare_backend, path) }
             } finally {
                 temporary.delete()
             }
         }
     }
 
-    suspend fun read(): DevicePlan = parsePlan(command(listOf("read")))
+    suspend fun read(): DevicePlan = parsePlan(command(listOf("read")), context)
+
+    suspend fun readCprRails(): CprRailOverview = parseCprRailOverview(command(listOf("cpr_rails")))
 
     suspend fun readBenchmarkDevice(): BenchmarkDevice =
-        parseBenchmarkDevice(command(listOf("read_frequencies")))
+        parseBenchmarkDevice(command(listOf("read_frequencies")), context)
 
     suspend fun readCrashLogs(): String = command(listOf("crash_logs"))
 
@@ -138,8 +112,9 @@ internal class RootBackend(private val context: Context) {
     }
 
     suspend fun exportCrashLog(destination: Uri, entry: CrashEntry) = withContext(Dispatchers.IO) {
-        val output = context.contentResolver.openOutputStream(destination, "wt") ?: error("无法打开保存位置")
-        output.use { it.write(entry.reportText().encodeToByteArray()) }
+        val output = context.contentResolver.openOutputStream(destination, "wt")
+            ?: error(str(R.string.error_open_save_location))
+        output.use { it.write(entry.reportText(context).encodeToByteArray()) }
     }
 
     suspend fun collectDiagnostics(): CompatibilityReport = withContext(Dispatchers.IO) {
@@ -207,15 +182,15 @@ internal class RootBackend(private val context: Context) {
                     val isFirmware = name != "config.gz"
                     val entryName = if (isFirmware) "$name$slot.img" else name
                     val unavailable = when {
-                        bootId == null -> "未采集 Root 启动信息"
-                        isFirmware && slot.isEmpty() -> "无法确认活动槽位"
+                        bootId == null -> str(R.string.error_no_root_boot_info)
+                        isFirmware && slot.isEmpty() -> str(R.string.error_unknown_active_slot)
                         else -> try {
                             readDiagnosticFile(bootId, name, slot, staged)
                             null
                         } catch (e: CancellationException) {
                             throw e
                         } catch (e: Exception) {
-                            e.message?.lineSequence()?.firstOrNull()?.take(180) ?: "读取失败"
+                            e.message?.lineSequence()?.firstOrNull()?.take(180) ?: str(R.string.error_read_failed)
                         }
                     }
                     if (unavailable == null) {
@@ -233,7 +208,7 @@ internal class RootBackend(private val context: Context) {
                 zip.closeEntry()
             }
             val output = context.contentResolver.openOutputStream(destination, "wt")
-                ?: error("无法打开兼容性包保存位置")
+                ?: error(str(R.string.error_open_compat_archive))
             output.use { stream -> archive.inputStream().use { it.copyTo(stream) } }
             missingFiles
         } finally {
@@ -242,37 +217,51 @@ internal class RootBackend(private val context: Context) {
     }
 
     private suspend fun readDiagnosticFile(bootId: String, name: String, slot: String, destination: File) =
-        runInterruptible(Dispatchers.IO) {
+        withContext(Dispatchers.IO) {
+            coroutineContext.ensureActive()
             val process = startRootCommand(listOf("diagnostic_file", bootId, name, slot), destination)
+            val cancelHandle = coroutineContext.job.invokeOnCompletion { cause ->
+                if (cause != null) process.destroy()
+            }
             try {
                 process.outputStream.close()
                 val report = process.errorStream.bufferedReader().use { it.readText() }
                 check(process.waitFor() == 0) {
                     report.lineSequence().firstOrNull { it.startsWith("ERROR ") }?.removePrefix("ERROR ")
-                        ?: "Root 读取失败"
+                        ?.let { context.localizeBackendErrorLine(it) }
+                        ?: str(R.string.error_root_read_failed)
                 }
                 val size = report.lineSequence().singleOrNull { it.startsWith("SIZE ") }
                     ?.removePrefix("SIZE ")?.toLongOrNull()
-                check(size != null && size > 0 && destination.length() == size) { "文件读取不完整" }
+                check(size != null && size > 0 && destination.length() == size) { str(R.string.error_incomplete_file) }
             } finally {
+                cancelHandle.dispose()
                 process.destroy()
             }
         }
 
-    suspend fun enableCdt(bootId: String): CdtOperationResult =
-        cdtCommand(listOf("cdt_enable", bootId))
+    suspend fun enableCdt(bootId: String, readVoltagePlan: Boolean = true): CdtOperationResult =
+        cdtCommand(listOf("cdt_enable", bootId), readVoltagePlan)
 
-    suspend fun restoreCdt(bootId: String, fallbackClean: Boolean, source: Uri?): CdtOperationResult =
+    suspend fun restoreCdt(
+        bootId: String,
+        fallbackClean: Boolean,
+        source: Uri?,
+        readVoltagePlan: Boolean = true,
+    ): CdtOperationResult =
         withContext(Dispatchers.IO) {
             val args = listOf("cdt_restore", bootId)
             if (source == null) {
-                return@withContext cdtCommand(if (fallbackClean) args + "--fallback-clean" else args)
+                return@withContext cdtCommand(
+                    if (fallbackClean) args + "--fallback-clean" else args,
+                    readVoltagePlan,
+                )
             }
 
             val staged = File.createTempFile("cdt-restore-", ".img", context.cacheDir)
             try {
                 val sourceStream = context.contentResolver.openInputStream(source)
-                    ?: error("无法打开所选 CDT 镜像")
+                    ?: error(str(R.string.error_open_selected_cdt))
                 sourceStream.use { input ->
                     staged.outputStream().use { output ->
                         val buffer = ByteArray(8192)
@@ -281,12 +270,12 @@ internal class RootBackend(private val context: Context) {
                             val count = input.read(buffer)
                             if (count == -1) break
                             total += count
-                            check(total <= 1_048_576) { "所选文件超出 CDT 镜像大小上限" }
+                            check(total <= 1_048_576) { str(R.string.error_cdt_file_too_large) }
                             output.write(buffer, 0, count)
                         }
                     }
                 }
-                cdtCommand(args + listOf("--from-file", staged.path))
+                cdtCommand(args + listOf("--from-file", staged.path), readVoltagePlan)
             } finally {
                 staged.delete()
             }
@@ -295,13 +284,19 @@ internal class RootBackend(private val context: Context) {
     suspend fun readCdtPartition(): CdtPartition =
         parsePartition(traceCommand(listOf("cdt_status"), StringBuilder()))
 
-    suspend fun retryCdtRecovery(appendFailureLog: Boolean) = withContext(Dispatchers.IO) {
+    suspend fun retryCdtRecovery(appendFailureLog: Boolean) = withContext(NonCancellable + Dispatchers.IO) {
         val log = StringBuilder()
         val recovery = traceCommand(listOf("cdt_recover"), log)
-        if (appendFailureLog || recovery.hasMarker("CDT_RECOVERY_BEGIN")) {
+        val recoveryStarted = recovery.hasMarker("CDT_RECOVERY_BEGIN")
+        if (appendFailureLog || recoveryStarted) {
             saveCdtFailureLog(readCdtFailureLog().orEmpty() + log)
         }
-        recovery.failure?.let { throw it }
+        recovery.failure?.let { err ->
+            if (recoveryStarted) {
+                throw CdtRecoveryPendingException(err.message ?: str(R.string.backend_err_cdt_recovery_failed), err)
+            }
+            throw err
+        }
         recovery.field("CDT_RECOVERY")
     }
 
@@ -312,12 +307,14 @@ internal class RootBackend(private val context: Context) {
             disk = requireNotNull(trace.field("CDT_DISK")),
             backupStatus = requireNotNull(trace.field("CDT_BACKUP_STATUS")),
             standalone = trace.field("CDT_STANDALONE") == "1",
-            layoutCanEnable = trace.field("CDT_EMPTY_CAN_ENABLE") == "1",
+            layoutCanEnable = trace.field("CDT_LAYOUT_CAN_ENABLE") == "1" ||
+                trace.field("CDT_EMPTY_CAN_ENABLE") == "1",
             pendingReboot = trace.field("CDT_PENDING_REBOOT") == "1",
         )
     }
 
-    private suspend fun cdtCommand(args: List<String>): CdtOperationResult = withContext(Dispatchers.IO) {
+    private suspend fun cdtCommand(args: List<String>, readVoltagePlan: Boolean): CdtOperationResult =
+        withContext(NonCancellable + Dispatchers.IO) {
         val log = StringBuilder()
         log.appendLine("SunTuner CDT operation log v2")
         log.appendLine("START_UTC=${Instant.now()}")
@@ -359,23 +356,30 @@ internal class RootBackend(private val context: Context) {
         val partition = if (outcome == CdtOutcome.UNKNOWN) null else reportOrNull(log) {
             parsePartition(traceCommand(listOf("cdt_status"), log))
         }
-        val plan = if (partition == null) null else reportOrNull(log) {
+        val shouldReadPlan = readVoltagePlan && partition != null && !partition.standalone
+        val plan = if (!shouldReadPlan) null else reportOrNull(log) {
             val report = traceCommand(listOf("read"), log)
             report.failure?.let { throw it }
-            parsePlan(report.output)
+            parsePlan(report.output, context)
         }
-        val reportMissing = plan == null && partition?.standalone != true
-        val message = when (outcome) {
-            CdtOutcome.VERIFIED -> if (reportMissing) "CDT 校验通过，电压计划读取失败，可稍后刷新。" else null
-            CdtOutcome.UNCHANGED -> "CDT 未改动。\n${operationFailure?.message ?: "写入未开始。"}"
-            CdtOutcome.ROLLED_BACK -> "操作失败，已恢复并校验操作前的 CDT。"
-            CdtOutcome.UNKNOWN -> "无法确认 CDT 操作结果。请先刷新并检查恢复结果，再重启。"
+        val reportMissing = shouldReadPlan && plan == null
+        val writeFailure = analyzeCdtWriteFailure(args.firstOrNull().orEmpty(), outcome, operation.output, partition)
+        val message = when {
+            writeFailure != null && writeFailure.canExportBuiltCdt ->
+                str(R.string.cdt_write_failed_banner_export, str(writeFailure.reason.messageRes))
+            writeFailure != null ->
+                str(R.string.cdt_write_failed_banner_retry, str(writeFailure.reason.messageRes))
+            outcome == CdtOutcome.VERIFIED -> if (reportMissing) str(R.string.cdt_verified_plan_missing) else null
+            outcome == CdtOutcome.UNCHANGED ->
+                str(R.string.cdt_unchanged_with_detail, operationFailure?.message ?: str(R.string.cdt_write_not_started))
+            outcome == CdtOutcome.ROLLED_BACK -> str(R.string.cdt_rolled_back)
+            else -> str(R.string.cdt_unknown_outcome)
         }
         log.appendLine("FINAL_CDT_RESULT=$outcome")
         log.appendLine("END_UTC=${Instant.now()}")
         val logSaved = (outcome != CdtOutcome.VERIFIED || operationFailure != null || reportMissing) &&
             saveCdtFailureLog(log.toString())
-        CdtOperationResult(outcome, partitionChanged, partition, plan, message, logSaved)
+        CdtOperationResult(outcome, partitionChanged, partition, plan, message, logSaved, writeFailure)
     }
 
     private suspend fun traceCommand(args: List<String>, log: StringBuilder): CdtCommandTrace {
@@ -426,9 +430,9 @@ internal class RootBackend(private val context: Context) {
     }.getOrNull()
 
     suspend fun exportCdtFailureLog(destination: Uri) = withContext(Dispatchers.IO) {
-        val log = readCdtFailureLog() ?: error("没有找到保存的 CDT 刷入日志")
+        val log = readCdtFailureLog() ?: error(str(R.string.error_no_saved_cdt_log))
         val output = context.contentResolver.openOutputStream(destination, "wt")
-            ?: error("无法打开刷入日志文件")
+            ?: error(str(R.string.error_open_cdt_log))
         output.bufferedWriter(Charsets.UTF_8).use { it.write(log) }
     }
 
@@ -436,26 +440,37 @@ internal class RootBackend(private val context: Context) {
         command(listOf("reboot", bootId))
     }
 
-    suspend fun backupCdt(destination: Uri): CdtBackupResult = withContext(Dispatchers.IO) {
-        val output = command(listOf("cdt_backup"))
+    suspend fun backupCdt(destination: Uri): CdtBackupResult =
+        exportCdtImage(listOf("cdt_backup"), destination, CdtImageExportKind.BACKUP, R.string.error_open_cdt_backup)
+
+    suspend fun exportBuiltCdt(bootId: String, destination: Uri): CdtBackupResult =
+        exportCdtImage(listOf("cdt_export_enabled", bootId), destination, CdtImageExportKind.BUILT_ENABLED, R.string.error_open_cdt_image)
+
+    private suspend fun exportCdtImage(
+        args: List<String>,
+        destination: Uri,
+        kind: CdtImageExportKind,
+        @StringRes openErrorRes: Int,
+    ): CdtBackupResult = withContext(Dispatchers.IO) {
+        val output = command(args)
         val sha256 = output.lineSequence().singleOrNull { it.startsWith("CDT_SHA256 ") }
             ?.removePrefix("CDT_SHA256 ")
-            ?: error("未返回备份校验哈希")
+            ?: error(str(R.string.error_missing_image_hash))
         val encoded = output.substringAfter("CDT_IMAGE_BEGIN\n", "").substringBefore("\nCDT_IMAGE_END", "")
-        check(encoded.isNotBlank()) { "未返回完整 CDT 镜像" }
+        check(encoded.isNotBlank()) { str(R.string.error_missing_cdt_image) }
         val image = Base64.decode(encoded, Base64.DEFAULT)
         val actualSha256 = MessageDigest.getInstance("SHA-256").digest(image).joinToString("") { "%02x".format(it) }
-        check(actualSha256 == sha256) { "CDT 镜像校验失败" }
+        check(actualSha256 == sha256) { str(R.string.error_cdt_hash_mismatch) }
 
         val resolver = context.contentResolver
-        val stream = resolver.openOutputStream(destination, "wt") ?: error("无法打开 CDT 备份文件")
+        val stream = resolver.openOutputStream(destination, "wt") ?: error(str(openErrorRes))
         stream.use { it.write(image) }
         val displayName = runCatching {
             resolver.query(destination, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use {
                 if (it.moveToFirst()) it.getString(0) else null
             }
         }.getOrNull()
-        CdtBackupResult(displayName, sha256)
+        CdtBackupResult(displayName, sha256, kind)
     }
 
     suspend fun runLoad(
@@ -470,7 +485,7 @@ internal class RootBackend(private val context: Context) {
             config.mode.argument, (config.targets[0] ?: 0).toString(), (config.targets[1] ?: 0).toString(),
             config.workload.argument,
         )
-        return parseLoadStats(command(args, control, onLine), config, device.frequencies, allowExtraFrequencies)
+        return parseLoadStats(command(args, control, onLine), config, device.frequencies, allowExtraFrequencies, context)
     }
 
     private suspend fun command(
@@ -479,7 +494,14 @@ internal class RootBackend(private val context: Context) {
         onLine: (String) -> Unit = {},
         onExit: (Int) -> Unit = {},
     ): String = withContext(Dispatchers.IO) {
+        coroutineContext.ensureActive()
         val process = startRootCommand(args)
+        val cancelHandle = coroutineContext.job.invokeOnCompletion { cause ->
+            if (cause != null) {
+                control?.stop()
+                process.destroy()
+            }
+        }
         try {
             if (control == null) process.outputStream.close() else control.attach(process.outputStream)
             val output = process.inputStream.bufferedReader().use { reader ->
@@ -493,20 +515,25 @@ internal class RootBackend(private val context: Context) {
             val exitCode = process.waitFor()
             onExit(exitCode)
             if (exitCode != 0) {
-                val errors = output.lineSequence().filter { it.startsWith("ERROR ") }
+                val rawErrors = output.lineSequence().filter { it.startsWith("ERROR ") }
                     .map { it.removePrefix("ERROR ") }.toList()
-                val backupMissing = errors.firstOrNull { it.startsWith("CDT_NO_BACKUP ") }
+                val backupMissing = rawErrors.firstOrNull { it.startsWith("CDT_NO_BACKUP ") }
                 if (backupMissing != null) {
-                    throw MissingCdtBackupException(backupMissing.removePrefix("CDT_NO_BACKUP "))
+                    throw MissingCdtBackupException(
+                        context.localizeBackendErrorLine(backupMissing.removePrefix("CDT_NO_BACKUP ")),
+                    )
                 }
+                val errors = rawErrors.map { context.localizeBackendErrorLine(it) }
                 error(errors.joinToString("\n").ifBlank {
-                    output.trim().takeLast(500).ifBlank { "Root 命令失败，请检查授权" }
+                    output.trim().takeLast(500).ifBlank { str(R.string.error_root_cmd_failed) }
                 })
             }
             output
         } finally {
+            cancelHandle.dispose()
             control?.detach()
             runCatching { process.outputStream.close() }
+            if (process.isAlive) process.destroy()
         }
     }
 
@@ -517,14 +544,9 @@ internal class RootBackend(private val context: Context) {
         return try {
             builder.start()
         } catch (e: java.io.IOException) {
-            throw IllegalStateException("无法启动 Root 后端，请检查 Root 授权", e)
+            throw IllegalStateException(str(R.string.error_start_root_backend), e)
         }
     }
 
     private fun shellQuote(value: String) = "'" + value.replace("'", "'\\''") + "'"
 }
-
-internal data class CdtBackupResult(
-    val displayName: String?,
-    val sha256: String,
-)

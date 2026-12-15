@@ -1,5 +1,6 @@
 package io.washy.sm8750.tuner.ui
 
+import androidx.annotation.StringRes
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.ColorScheme
@@ -16,6 +17,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import io.washy.sm8750.tuner.R
 
 @Immutable
 internal data class TunerExtendedColors(
@@ -60,8 +62,10 @@ internal object TunerThemeTokens {
 
 internal fun TextStyle.tabular(): TextStyle = copy(fontFeatureSettings = "tnum")
 
-internal enum class ThemeMode(val label: String) {
-    SYSTEM("跟随系统"), LIGHT("浅色"), DARK("深色");
+internal enum class ThemeMode(@param:StringRes val labelRes: Int) {
+    SYSTEM(R.string.theme_system),
+    LIGHT(R.string.theme_light),
+    DARK(R.string.theme_dark);
 
     @Composable
     fun isDark(): Boolean = when (this) {
@@ -72,16 +76,16 @@ internal enum class ThemeMode(val label: String) {
 }
 
 internal enum class ThemeAccent(
-    val label: String,
+    @param:StringRes val labelRes: Int,
     private val lightPrimary: Color,
     private val darkPrimary: Color,
     private val lightContainer: Color,
     private val darkContainer: Color,
 ) {
-    INDIGO("靛蓝", Color(0xFF4858CE), Color(0xFFBDC4FF), Color(0xFFDDE1FF), Color(0xFF303B83)),
-    TEAL("青绿", Color(0xFF006A60), Color(0xFF80D5C6), Color(0xFF9CF2E2), Color(0xFF005047)),
-    ROSE("玫红", Color(0xFF944B68), Color(0xFFFFB0CE), Color(0xFFFFD9E5), Color(0xFF76334F)),
-    AMBER("琥珀", Color(0xFF775900), Color(0xFFF1C04C), Color(0xFFFFDF93), Color(0xFF5B4300));
+    INDIGO(R.string.accent_indigo, Color(0xFF4858CE), Color(0xFFBDC4FF), Color(0xFFDDE1FF), Color(0xFF303B83)),
+    TEAL(R.string.accent_teal, Color(0xFF006A60), Color(0xFF80D5C6), Color(0xFF9CF2E2), Color(0xFF005047)),
+    ROSE(R.string.accent_rose, Color(0xFF944B68), Color(0xFFFFB0CE), Color(0xFFFFD9E5), Color(0xFF76334F)),
+    AMBER(R.string.accent_amber, Color(0xFF775900), Color(0xFFF1C04C), Color(0xFFFFDF93), Color(0xFF5B4300));
 
     fun swatch(dark: Boolean): Color = if (dark) darkPrimary else lightPrimary
 

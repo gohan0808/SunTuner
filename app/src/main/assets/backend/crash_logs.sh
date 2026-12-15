@@ -16,11 +16,11 @@ collect() {
     printf 'CRASH_BOOT %s\n' "$boot"
 
     printf 'BEGIN reason\n'
-    [ ! -r /proc/last_boot_reason ] || head -c 512 /proc/last_boot_reason
+    [ ! -r /proc/last_boot_reason ] || head -c 512 /proc/last_boot_reason 2>/dev/null || true
     printf '\n%s\n%s\n' "$(getprop sys.boot.reason)" "$(getprop ro.boot.bootreason)"
     printf 'END reason\n'
 
-    if [ -r "$critical" ]; then
+    if [ ! -L "$critical" ] && [ -f "$critical" ] && [ -r "$critical" ]; then
         printf 'BEGIN critical\n'
         tail -c 524288 "$critical" | awk '
             /^<kernel-panic-begin>/ { capture=1 }
@@ -35,7 +35,7 @@ collect() {
     collected=0
     for p in /sys/fs/pstore/dmesg-ramoops* /sys/fs/pstore/console-ramoops* /proc/last_kmsg "$vendor"; do
         if [ "$collected" -ge 8 ]; then break; fi
-        [ -r "$p" ] || continue
+        [ ! -L "$p" ] && [ -f "$p" ] && [ -r "$p" ] || continue
         digest=-
         if [ "$p" = "$vendor" ]; then
             modified=$(stat -c %Y "$p" 2>/dev/null) || continue
@@ -88,38 +88,28 @@ delete_critical() {
     [ -e "$critical" ] || return 0
     [ -f "$critical" ] || fail '厂商日志不是普通文件'
 
-    exec 9<"$critical"
-    flock -n -x 0 <&9 || fail '厂商日志正在使用，请稍后重试'
-    sig=$(stat -Lc '%d:%i:%s:%y:%z' "/proc/$$/fd/9") || fail '无法读取厂商日志文件状态'
-    result=$(mktemp "${critical%/*}/.suntuner-crash.XXXXXX") || fail '无法准备设备日志更新'
+    if command -v lsof >/dev/null 2>&1; then
+        holders=$(lsof -t "$critical" 2>/dev/null || true)
+        others=$(printf '%s\n' "$holders" | awk -v self="$$" 'NF && $0 != self')
+        [ -z "$others" ] || fail '厂商进程正在使用日志，请稍后重试'
+    fi
+
     filter=
-    trap 'unlink "$result" 2>/dev/null || true; [ -z "$filter" ] || unlink "$filter" 2>/dev/null || true' EXIT
+    trap '[ -z "$filter" ] || unlink "$filter" 2>/dev/null || true' EXIT
+    trap 'exit 143' TERM HUP INT
 
     mkdir -p "$tool_root" || fail '无法准备 Root 日志工具目录'
     filter=$(mktemp "$tool_root/crash-log-filter.XXXXXX") || fail '无法准备日志过滤工具'
     cp "${0%/*}/crash_log_filter" "$filter" && chmod 700 "$filter" || fail '无法加载日志过滤工具'
     code=0
-    "$filter" "$@" <&9 > "$result" || code=$?
+    "$filter" --replace "$critical" "$@" || code=$?
     case "$code" in
-        0) ;;
-        3) return 0 ;;
+        0|3) return 0 ;;
+        4) fail '厂商日志正在使用，请稍后重试' ;;
+        5) fail '厂商日志正在更新，请刷新后重试' ;;
+        6) fail '系统拒绝更新厂商日志' ;;
         *) fail '无法过滤厂商日志，原文件未修改' ;;
     esac
-
-    ownership=$(stat -c '%u:%g' "$critical")
-    mode=$(stat -c '%a' "$critical")
-    label=$(ls -Zd "$critical")
-    chown "$ownership" "$result" && chmod "$mode" "$result" && chcon "${label%% *}" "$result" ||
-        fail '无法保留厂商日志属性'
-    sync || fail '写入厂商日志临时文件失败'
-    if command -v lsof >/dev/null 2>&1; then
-        holders=$(lsof -t "$critical" 9<&-) || fail '无法确认厂商日志是否正在使用'
-        others=$(printf '%s\n' "$holders" | awk -v self="$$" 'NF && $0 != self')
-        [ -z "$others" ] || fail '厂商进程正在使用日志，请稍后重试'
-    fi
-    [ "$(stat -c '%d:%i:%s:%y:%z' "$critical")" = "$sig" ] ||
-        fail '厂商日志正在更新，请刷新后重试'
-    mv -f "$result" "$critical" || fail '系统拒绝更新厂商日志'
 }
 
 action=${1:-collect}

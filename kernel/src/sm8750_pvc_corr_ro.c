@@ -15,14 +15,12 @@ static const struct {
 } endpoints[] = {
 	{ "pvc0_default", "/soc/qcom,spmi@c42d000/qcom,pm8550vs@9", 9, 0xa400 },
 	{ "pvc1_shared", "/soc/qcom,spmi@c42d000/qcom,pm8550ve@5", 5, 0x9b00 },
-	{ "pvc2_default", "/soc/qcom,spmi@c42d000/qcom,pm8550ve@5", 5, 0xaa00 },
-	{ "pvc3_default", "/soc/qcom,spmi@c42d000/qcom,pm8550ve@5", 5, 0xad00 },
 };
 
 static int __init pvc_status_init(void)
 {
 	struct spmi_device *devices[ARRAY_SIZE(endpoints)] = {};
-	unsigned int i, sample;
+	unsigned int i, sample, bound = 0;
 
 	for (i = 0; i < ARRAY_SIZE(endpoints); i++) {
 		struct device_node *node = of_find_node_by_path(endpoints[i].path);
@@ -38,7 +36,10 @@ static int __init pvc_status_init(void)
 			continue;
 		}
 		devices[i] = spmi;
+		bound++;
 	}
+	if (!bound)
+		return -ENODEV;
 	for (sample = 0; sample < 192; sample++) {
 		for (i = 0; i < ARRAY_SIZE(endpoints); i++) {
 			struct spmi_device *spmi = devices[i];
@@ -73,8 +74,8 @@ static int __init pvc_status_init(void)
 				voltage[2], voltage[3], t0, t1,
 				before0, after0, before6, after6);
 		}
-		if (sample < 191)
-			msleep(19);
+		if (sample < 191 && msleep_interruptible(19))
+			break;
 	}
 	for (i = 0; i < ARRAY_SIZE(endpoints); i++)
 		if (devices[i])

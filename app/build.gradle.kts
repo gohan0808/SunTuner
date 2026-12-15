@@ -14,12 +14,24 @@ android {
         applicationId = "io.washy.sm8750.tuner"
         minSdk = 30
         targetSdk = 36
-        versionCode = providers.gradleProperty("releaseVersionCode").orElse("20").get().toInt()
-        versionName = providers.gradleProperty("releaseVersionName").orElse("0.5.4beta").get()
+        versionCode = providers.gradleProperty("releaseVersionCode").orElse("23").get().toInt()
+        versionName = providers.gradleProperty("releaseVersionName").orElse("0.6.0beta").get()
     }
 
     buildTypes {
+        debug {
+            if (providers.gradleProperty("sideBySideTest").orNull == "true") {
+                applicationIdSuffix = ".test"
+                versionNameSuffix = "-test"
+                resValue("string", "app_name", "SunTuner 测试版")
+            }
+        }
         release {
+            if (providers.gradleProperty("sideBySideTest").orNull == "true") {
+                applicationIdSuffix = ".test"
+                versionNameSuffix = "-test"
+                resValue("string", "app_name", "SunTuner 测试版")
+            }
             isMinifyEnabled = true
             isShrinkResources = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"))
@@ -32,6 +44,13 @@ android {
 
     buildFeatures {
         compose = true
+        resValues = true
+    }
+
+    bundle {
+        language {
+            enableSplit = false
+        }
     }
 }
 
@@ -94,10 +113,12 @@ val buildCdtTool = registerNativeBinary(
     extraSources = listOf("src/main/cpp/cdt_fdt.c"),
 ).also { task -> task.configure { inputs.file("src/main/cpp/cdt_fdt.h") } }
 val buildCrashLogFilter = registerNativeBinary("buildCrashLogFilter", "src/main/cpp/crash_log_filter.c", "crash_log_filter")
+val buildCprRailsTool = registerNativeBinary("buildCprRailsTool", "src/main/cpp/cpr_rails_tool.c", "cpr_rails_tool")
 android.sourceSets["main"].assets.directories.addAll(listOf(generatedAssets.get().asFile.path, generatedNativeAssets.get().asFile.path))
-tasks.named("preBuild") { dependsOn(generateBackend, buildLoadWorker, buildCdtTool, buildCrashLogFilter) }
+tasks.named("preBuild") { dependsOn(generateBackend, buildLoadWorker, buildCdtTool, buildCrashLogFilter, buildCprRailsTool) }
 
 dependencies {
+    testImplementation("junit:junit:4.13.2")
     implementation(platform("androidx.compose:compose-bom:2026.11.01"))
     implementation("androidx.activity:activity-compose:1.12.4")
     implementation("androidx.lifecycle:lifecycle-viewmodel-ktx:2.10.0")

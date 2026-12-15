@@ -3,9 +3,11 @@ package io.washy.sm8750.tuner
 import android.content.Context
 import android.util.AtomicFile
 import org.json.JSONArray
+import org.json.JSONException
 import org.json.JSONObject
 import java.io.File
 import java.io.FileNotFoundException
+import java.io.IOException
 
 internal data class CrashLogHistory(
     val clearedAt: Long = 0,
@@ -53,37 +55,74 @@ internal data class CrashLogHistory(
         id == other.id || (bootId != null && bootId == other.bootId)
 }
 
+internal fun parseCrashLogHistory(raw: String): CrashLogHistory {
+    val json = JSONObject(raw)
+    val rows = json.optJSONArray("entries") ?: JSONArray()
+    val entries = buildList {
+        for (index in 0 until rows.length()) {
+            val row = rows.optJSONObject(index) ?: continue
+            val id = row.optString("id", "").ifBlank { continue }
+            val time = row.optLong("time", -1L)
+            if (time < 0L) continue
+            val kind = runCatching { CrashKind.valueOf(row.optString("kind", "")) }.getOrDefault(CrashKind.UNKNOWN)
+            val source = row.optString("source", "")
+            val evidence = buildList {
+                val records = row.optJSONArray("evidence")
+                if (records != null) {
+                    for (i in 0 until records.length()) {
+                        val record = records.optJSONObject(i) ?: continue
+                        val argsArr = record.optJSONArray("deleteArgs")
+                        val deleteArgs = if (argsArr != null) {
+                            List(argsArr.length()) { argsArr.optString(it, "") }.filter { it.isNotEmpty() }
+                        } else emptyList()
+                        add(CrashEvidence(record.optString("label", ""), record.optString("text", ""), deleteArgs))
+                    }
+                }
+            }
+            add(
+                CrashEntry(
+                    id = id,
+                    time = time,
+                    kind = kind,
+                    source = source,
+                    thread = if (row.isNull("thread")) null else row.optString("thread").ifBlank { null },
+                    frame = if (row.isNull("frame")) null else row.optString("frame").ifBlank { null },
+                    cpu = if (row.has("cpu") && !row.isNull("cpu")) row.optInt("cpu") else null,
+                    detail = if (row.isNull("detail")) null else row.optString("detail").ifBlank { null },
+                    bootId = if (row.isNull("bootId")) null else row.optString("bootId").ifBlank { null },
+                    evidence = evidence,
+                ),
+            )
+        }
+    }
+    val clearedArr = json.optJSONArray("clearedKernelIds")
+    val cleared = if (clearedArr != null) {
+        List(clearedArr.length()) { clearedArr.optString(it, "") }.filter { it.isNotEmpty() }
+    } else emptyList()
+    return CrashLogHistory(json.optLong("clearedAt", 0L), entries, cleared)
+}
+
 internal class CrashLogStore(context: Context) {
     private val file = AtomicFile(File(context.filesDir, "crash-log-history.json"))
 
     fun read(): CrashLogHistory {
-        val json = try {
-            JSONObject(file.readFully().decodeToString())
+        val raw = try {
+            file.readFully().decodeToString()
         } catch (_: FileNotFoundException) {
             return CrashLogHistory()
+        } catch (_: IOException) {
+            runCatching { file.delete() }
+            return CrashLogHistory()
         }
-        val rows = json.getJSONArray("entries")
-        val entries = List(rows.length()) { index ->
-            val row = rows.getJSONObject(index)
-            CrashEntry(
-                id = row.getString("id"), time = row.getLong("time"),
-                kind = CrashKind.valueOf(row.getString("kind")), source = row.getString("source"),
-                thread = row.optString("thread").ifBlank { null },
-                frame = row.optString("frame").ifBlank { null },
-                cpu = if (row.has("cpu")) row.getInt("cpu") else null,
-                detail = row.optString("detail").ifBlank { null },
-                bootId = row.optString("bootId").ifBlank { null },
-                evidence = row.optJSONArray("evidence")?.let { records ->
-                    List(records.length()) { i ->
-                        val record = records.getJSONObject(i)
-                        val args = record.getJSONArray("deleteArgs")
-                        CrashEvidence(record.getString("label"), record.getString("text"), List(args.length()) { args.getString(it) })
-                    }
-                }.orEmpty(),
-            )
+        return try {
+            parseCrashLogHistory(raw)
+        } catch (_: JSONException) {
+            runCatching { file.delete() }
+            CrashLogHistory()
+        } catch (_: IllegalArgumentException) {
+            runCatching { file.delete() }
+            CrashLogHistory()
         }
-        val cleared = json.getJSONArray("clearedKernelIds")
-        return CrashLogHistory(json.getLong("clearedAt"), entries, List(cleared.length()) { cleared.getString(it) })
     }
 
     fun write(history: CrashLogHistory) {

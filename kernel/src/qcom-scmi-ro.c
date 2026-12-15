@@ -165,7 +165,7 @@ out:
 	return written;
 }
 
-static DEVICE_ATTR_RO(snapshot);
+static DEVICE_ATTR(snapshot, 0400, snapshot_show, NULL);
 
 static struct attribute *plan_attrs[] = {
 	&dev_attr_snapshot.attr,
