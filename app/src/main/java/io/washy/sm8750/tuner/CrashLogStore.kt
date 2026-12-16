@@ -40,7 +40,12 @@ internal data class CrashLogHistory(
                 )
             }
         }
-        val retained = entries.filterNot { previous -> imported.any { previous.matches(it) } }
+        val currentBootHasCrash = scan.bootId != null && scan.entries.any { it.bootId == scan.bootId }
+        val retained = entries.filterNot { previous ->
+            imported.any { previous.matches(it) } ||
+                (scan.bootId != null && !currentBootHasCrash &&
+                    previous.id == "$BOOT_LOG_ID_PREFIX${scan.bootId}")
+        }
         return copy(
             entries = (merged + retained).sortedByDescending { it.time }.take(CRASH_LOG_LIMIT),
             clearedKernelIds = suppressed,

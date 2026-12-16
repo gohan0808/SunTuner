@@ -13,12 +13,34 @@ tool_root=/data/adb/sm8750-tuner
 
 collect() {
     boot=$(cat /proc/sys/kernel/random/boot_id)
+    uptime=$(cat /proc/uptime)
+    cutoff=$(($(date +%s) - ${uptime%%.*} - 10))
     printf 'CRASH_BOOT %s\n' "$boot"
 
+    boot_mode=$(getprop ro.boot.mode 2>/dev/null || true)
+    [ -z "$boot_mode" ] || printf 'CRASH_BOOT_MODE %s\n' "$boot_mode"
+
+    minidump_bin=/data/persist_log/DCS/minidump/minidump.bin
+    if [ ! -L "$minidump_bin" ] && [ -f "$minidump_bin" ]; then
+        md_mtime=$(stat -c %Y "$minidump_bin" 2>/dev/null || true)
+        [ -z "$md_mtime" ] || printf 'CRASH_MINIDUMP_MTIME %s\n' "$md_mtime"
+    fi
+
+    if [ ! -L /proc/last_boot_reason ] && [ -f /proc/last_boot_reason ] && [ -r /proc/last_boot_reason ]; then
+        printf 'BEGIN last_boot_reason\n'
+        head -c 512 /proc/last_boot_reason 2>/dev/null || true
+        printf '\nEND last_boot_reason\n'
+    fi
+
     printf 'BEGIN reason\n'
-    [ ! -r /proc/last_boot_reason ] || head -c 512 /proc/last_boot_reason 2>/dev/null || true
-    printf '\n%s\n%s\n' "$(getprop sys.boot.reason)" "$(getprop ro.boot.bootreason)"
+    printf '%s\n%s\n' "$(getprop sys.boot.reason)" "$(getprop ro.boot.bootreason)"
     printf 'END reason\n'
+
+    if [ ! -L /proc/shutdown_detect ] && [ -f /proc/shutdown_detect ] && [ -r /proc/shutdown_detect ]; then
+        printf 'BEGIN shutdown_detect\n'
+        head -c 2048 /proc/shutdown_detect 2>/dev/null || true
+        printf '\nEND shutdown_detect\n'
+    fi
 
     if [ ! -L "$critical" ] && [ -f "$critical" ] && [ -r "$critical" ]; then
         printf 'BEGIN critical\n'
@@ -30,8 +52,6 @@ collect() {
         printf 'END critical\n'
     fi
 
-    uptime=$(cat /proc/uptime)
-    cutoff=$(($(date +%s) - ${uptime%%.*} - 10))
     collected=0
     for p in /sys/fs/pstore/dmesg-ramoops* /sys/fs/pstore/console-ramoops* /proc/last_kmsg "$vendor"; do
         if [ "$collected" -ge 8 ]; then break; fi

@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.6.1beta
+
+- 修复崩溃日志在正常重启后误报「原因未明」记录的问题：分离读取系统重启属性与厂商 `/proc/last_boot_reason`，结合 `/proc/shutdown_detect` 正常关机记录、`ro.boot.mode` 与 `minidump.bin` 时间戳过滤陈旧 minidump 误报，并在刷新时自动清理本次正常启动已缓存的误报条目；同时收紧内核日志匹配规则，避免正常开机的 watchdog 初始化消息与 `no kernel crash` 字样触发误报。
+- 更新仓库根目录的 `AGENTS.md` 与中英文 `README` 说明文档，同步 0.6.x 功能范围、构建测试环境及安全规范。
+
 ## 0.6.0beta
 
 - 电压页新增「系统电源轨」分区，支持 SM8750、SM8750P、SM8845 与 SM8850 直接从芯片只读熔丝与活动槽位固件解析 EBI、GFX、CX、MX、MMCX、NSP、MSS、LCX/LMX 等电源轨电压计划，无需提前保存基线。未开启降压时仅展示原厂电压区间与单曲线明细，生效后自动切换为前后对比与逐档差值，无变化档位统一显示 `—`。

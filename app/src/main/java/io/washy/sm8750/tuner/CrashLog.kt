@@ -43,17 +43,33 @@ internal data class CrashScan(
     val bootStartedAt: Long,
     val entries: List<CrashEntry>,
     val kernelEvidence: List<CrashEvidence> = emptyList(),
+    val bootId: String? = null,
 )
 
 internal const val CRASH_LOG_LIMIT = 40
 internal const val KERNEL_LOG_ID_PREFIX = "kernel:"
+internal const val BOOT_LOG_ID_PREFIX = "boot:"
+
+private const val MIN_VALID_EPOCH_SEC = 946_684_800L // 2000-01-01T00:00:00Z
+private const val STALE_MINIDUMP_SLACK_MS = 60_000L
 
 private val bootIdPattern = Regex("[0-9a-fA-F-]{36}")
 private val bootFailure = Regex(
-    """kernel[_ -]+(?:crash|panic)|watchdog|\bwdog\b|\bminidump\b""", RegexOption.IGNORE_CASE,
+    """(?<!\bno[_ -])(?<![a-z0-9])(?:kernel[_ -]+(?:crash|panic)|watchdog|wdog|minidump)(?![a-z0-9])""",
+    RegexOption.IGNORE_CASE,
 )
+private val explicitNormalBootReason = Regex(
+    """^(?:reboot,(?:userrequested|adb|shell|ota|update|recovery|bootloader|fastboot|quiescent|silent|edl)(?:,.*)?|shutdown,(?:userrequested|battery|thermal)(?:,.*)?|cold|powerkey|pwrkey)$""",
+    RegexOption.IGNORE_CASE,
+)
+private val minidumpReason = Regex("""(?<![a-z0-9])minidump(?![a-z0-9])""", RegexOption.IGNORE_CASE)
+private val cleanShutdownAction = Regex(
+    """^SHUTDOWN_ACTION\s*\|\s*\d+:(?:SYS_RESTART|SYS_POWER_OFF|SYS_HALT)\b""",
+)
+private val cleanShutdownStage = Regex("""^SHUTDOWN_STAGE_HARDWARE\b""")
 private val panicAnchor = Regex(
-    """kernel panic|internal error:\s*(?:oops|arm64)|watchdog.{0,50}(?:lockup|bite)""", RegexOption.IGNORE_CASE,
+    """kernel panic|internal error:\s*(?:oops|arm64)|\b(?:hard|soft)\s+lockup\b|(?:watchdog.{0,30}|(?<![a-z0-9])wdog[_\s]+)bite\b""",
+    RegexOption.IGNORE_CASE,
 )
 private val gpuDriver = Regex(
     """\b(?:kgsl|adreno|gmu|mali|kbase|gen\d+_hwsched)(?=[_:\W]|$)""", RegexOption.IGNORE_CASE,
@@ -68,7 +84,7 @@ private val cpuFault = Regex(
     """\bmachine check\b|\bCPU\s*[:#]?\s*\d+\b.{0,40}\b(?:stuck|lockup|failed to come online)\b|\b(?:hard|soft) lockup\b.{0,50}\bCPU\s*[:#]?\s*\d+\b""",
     RegexOption.IGNORE_CASE,
 )
-private val watchdog = Regex("""watchdog|\bwdog\b|(?:hard|soft) lockup""", RegexOption.IGNORE_CASE)
+private val watchdog = Regex("""watchdog|(?<![a-z0-9])wdog(?![a-z0-9])|(?:hard|soft)\s+lockup""", RegexOption.IGNORE_CASE)
 private val cpuNumber = Regex("""\bCPU\s*[:#]?\s*(\d{1,3})\b""", RegexOption.IGNORE_CASE)
 private val swapperCpu = Regex("""^swapper/(\d{1,3})$""")
 private val kernelThread = Regex("""\bComm:\s*(\S+)""")
@@ -115,8 +131,25 @@ internal fun parseCrashLogs(
     val lines = raw.lineSequence().map { it.replace("\u0000", "").removeSuffix("\r") }.toList()
     val boot = lines.firstOrNull { it.startsWith("CRASH_BOOT ") }?.substringAfter(' ')
         ?.takeIf(bootIdPattern::matches) ?: error(bootIdError)
-    val bootLines = section(lines, "reason")
-    val reason = bootLines.firstOrNull(bootFailure::containsMatchIn)
+    val bootMode = lines.firstOrNull { it.startsWith("CRASH_BOOT_MODE ") }?.substringAfter(' ')?.trim()
+    val minidumpMtimeSec = lines.firstOrNull { it.startsWith("CRASH_MINIDUMP_MTIME ") }
+        ?.substringAfter(' ')?.trim()?.toLongOrNull()
+    val propReasonLines = section(lines, "reason").filter(String::isNotBlank)
+    val vendorReasonLines = section(lines, "last_boot_reason").filter(String::isNotBlank)
+    val cleanShutdown = hasCleanShutdownRecord(section(lines, "shutdown_detect"))
+    val propReason = propReasonLines.firstOrNull(bootFailure::containsMatchIn)
+    val vendorReasonCandidate = vendorReasonLines.firstOrNull(bootFailure::containsMatchIn)
+    val staleMinidump = vendorReasonCandidate != null &&
+        minidumpReason.containsMatchIn(vendorReasonCandidate) &&
+        minidumpMtimeSec != null &&
+        minidumpMtimeSec >= MIN_VALID_EPOCH_SEC &&
+        minidumpMtimeSec * 1000L < bootStart - STALE_MINIDUMP_SLACK_MS
+    val normalBoot = cleanShutdown ||
+        bootMode.equals("reboot", ignoreCase = true) ||
+        propReasonLines.any { explicitNormalBootReason.matches(it.trim()) }
+    val vendorReasonTrusted = vendorReasonCandidate != null && !normalBoot && !staleMinidump
+    val reason = propReason ?: vendorReasonCandidate?.takeIf { vendorReasonTrusted }
+    val bootEvidenceLines = if (vendorReasonTrusted) vendorReasonLines + propReasonLines else propReasonLines
     val archive = parseCritical(section(lines, "critical"), zone)
     val kernels = lines.filter { it.startsWith("BEGIN kernel:") }.distinct().mapNotNull { header ->
         val name = header.removePrefix("BEGIN ")
@@ -127,13 +160,15 @@ internal fun parseCrashLogs(
             (if (it.frame != null) 2 else 0) + (if (it.thread != null) 1 else 0)
     }
 
-    if (reason == null && kernel == null) return CrashScan(bootStart, archive.take(CRASH_LOG_LIMIT))
+    if (reason == null && kernel == null) {
+        return CrashScan(bootStart, archive.take(CRASH_LOG_LIMIT), bootId = boot)
+    }
 
     // OPlus archives can be written several minutes after the new boot starts.
     val reportedAt = reason?.let { parseTime(it, zone) }
     val archived = archive.singleOrNull { it.time >= bootStart - 10_000 }
     val current = kernel ?: archived ?: CrashEntry(
-        id = "boot:$boot", time = bootStart, kind = kindFor(reason.orEmpty()), source = CRASH_SOURCE_BOOT_REASON,
+        id = "$BOOT_LOG_ID_PREFIX$boot", time = bootStart, kind = kindFor(reason.orEmpty()), source = CRASH_SOURCE_BOOT_REASON,
     )
     val latest = current.copy(
         id = archived?.id ?: current.id,
@@ -149,12 +184,25 @@ internal fun parseCrashLogs(
         bootId = boot,
         evidence = (archived?.evidence.orEmpty() +
             kernels.flatMap { it.evidence } +
-            listOfNotNull(reason?.let { CrashEvidence(CRASH_SOURCE_BOOT_REASON, bootLines.filter(String::isNotBlank).joinToString("\n")) }))
+            listOfNotNull(reason?.let { CrashEvidence(CRASH_SOURCE_BOOT_REASON, bootEvidenceLines.joinToString("\n")) }))
             .distinctBy { it.label },
     )
     val entries = (archive.filterNot { it.id == latest.id } + latest)
         .sortedByDescending { it.time }.take(CRASH_LOG_LIMIT)
-    return CrashScan(bootStart, entries, kernels.flatMap { it.evidence })
+    return CrashScan(bootStart, entries, kernels.flatMap { it.evidence }, bootId = boot)
+}
+
+private fun hasCleanShutdownRecord(lines: List<String>): Boolean {
+    val record = lines.dropWhile { it.trim() != "=== Last shutdown record ===" }
+        .drop(1)
+        .takeWhile {
+            val trimmed = it.trim()
+            trimmed != "=== Last shutdown record ===" && !trimmed.startsWith("=== shutdown_detect")
+        }
+    if (record.isEmpty() || record.any { it.contains("SHUTDOWN_MAGIC_INVALID") }) return false
+    val hasNormalAction = record.any { cleanShutdownAction.containsMatchIn(it.trim()) }
+    val hasHardwareStage = record.any { cleanShutdownStage.containsMatchIn(it.trim()) }
+    return hasNormalAction && hasHardwareStage
 }
 
 private fun parseCritical(lines: List<String>, zone: ZoneId): List<CrashEntry> {
