@@ -71,12 +71,6 @@ val backendModules = listOf(
     "sm8750/pvc-corr-ro.ko",
     "sm8750/qcom-scmi-ro.ko",
     "sm8750/stress-qos.ko",
-    "sm8850/android16-5-4k/qcom-scmi-ro.ko",
-    "sm8850/android16-5-4k/stress-qos.ko",
-    "sm8850/android16-6-4k/qcom-scmi-ro.ko",
-    "sm8850/android16-6-4k/stress-qos.ko",
-    "sm89xx/android17-5-4k/qcom-scmi-ro.ko",
-    "sm89xx/android17-5-4k/stress-qos.ko",
 )
 val generateBackend by tasks.registering(Sync::class) {
     // Own the complete generated asset tree so Sync also removes legacy flat modules.
