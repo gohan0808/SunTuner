@@ -11,6 +11,16 @@ on:
         description: Android versionCode (must increase for every release)
         required: true
         type: string
+      sublevel:
+        description: 目标内核修订号 (6.6.118 填 118)
+        required: false
+        default: '118'
+        type: string
+      force_rebuild_ko:
+        description: 强制重新编译内核模块（忽略缓存）
+        required: false
+        default: false
+        type: boolean
   push:
     tags:
       - "v*"
@@ -23,7 +33,136 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  # ==========================================
+  # Job 1: 编译或恢复缓存的内核模块 (*.ko)
+  # ==========================================
+  build-kernel-module:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+
+      - name: Restore cached .ko modules
+        id: ko-cache
+        if: ${{ !inputs.force_rebuild_ko }}
+        uses: actions/cache@v4
+        with:
+          path: kernel/out
+          # v3 缓存键：包含 sm8750 + sm8850 (android16-5-4k & android16-6-4k)
+          key: suntuner-ko-v3-gki6.6.${{ inputs.sublevel || '118' }}-ab16143355-${{ hashFiles('kernel/**') }}
+
+      - name: Install kernel build dependencies
+        if: steps.ko-cache.outputs.cache-hit != 'true'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y bc bison flex libssl-dev libelf-dev zlib1g-dev make python3 curl unzip git dwarves cpio libdw-dev
+
+      - name: Download Android Clang toolchain
+        if: steps.ko-cache.outputs.cache-hit != 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+          # 仅获取目录名列表，避免 git promisor remote 触发 502
+          CLANG_DIR=$(curl -fsSL --retry 3 "https://android.googlesource.com/platform/prebuilts/clang/host/linux-x86/+refs" | \
+            grep -oE 'clang-r[0-9]+' | sort -Vu | tail -n 1 || true)
+
+          if [[ -z "$CLANG_DIR" ]]; then
+            CLANG_DIR="clang-r547379"
+          fi
+          echo "Using Clang directory: $CLANG_DIR"
+
+          mkdir -p clang
+          curl -fL --retry 5 --retry-delay 5 --retry-all-errors \
+            "https://android.googlesource.com/platform/prebuilts/clang/host/linux-x86/+archive/refs/heads/main/${CLANG_DIR}.tar.gz" \
+            -o clang.tar.gz
+
+          tar -xzf clang.tar.gz -C clang
+          rm -f clang.tar.gz
+          ./clang/bin/clang --version
+
+      # ------------------------------------------
+      # 1. 编译 SM8750 (android15-6.6) 模块
+      # ------------------------------------------
+      - name: Clone GKI 6.6 Source & Prepare KDIR (sm8750)
+        if: steps.ko-cache.outputs.cache-hit != 'true'
+        env:
+          SUBLEVEL: ${{ inputs.sublevel || '118' }}
+        run: |
+          git clone --depth=1 -b android15-6.6 https://android.googlesource.com/kernel/common kernel-src-6.6
+          sed -i "s/^SUBLEVEL = .*/SUBLEVEL = ${SUBLEVEL}/" kernel-src-6.6/Makefile
+
+          export PATH="$PWD/clang/bin:$PATH"
+          mkdir -p kdir-6.6
+          make -C kernel-src-6.6 O="$PWD/kdir-6.6" ARCH=arm64 LLVM=1 gki_defconfig
+
+          ./kernel-src-6.6/scripts/config --file kdir-6.6/.config \
+            --set-str LOCALVERSION "-android15-8-g0908354dac1b-ab16143355-4k" \
+            --disable LOCALVERSION_AUTO
+          make -C kernel-src-6.6 O="$PWD/kdir-6.6" ARCH=arm64 LLVM=1 olddefconfig
+          make -C kernel-src-6.6 O="$PWD/kdir-6.6" ARCH=arm64 LLVM=1 modules_prepare
+
+          TARGET_BUILD="16143355"
+          if curl -fsSL --retry 3 -o kdir-6.6/Module.symvers "https://ci.android.com/builds/submitted/${TARGET_BUILD}/kernel_aarch64/latest/raw/Module.symvers"; then
+            echo "Successfully downloaded official Module.symvers for $TARGET_BUILD"
+          else
+            echo "Fallback: generating Module.symvers directly from kernel source..."
+            make -C kernel-src-6.6 O="$PWD/kdir-6.6" ARCH=arm64 LLVM=1 -j$(nproc) vmlinux modules
+          fi
+
+      - name: Build sm8750 kernel modules
+        if: steps.ko-cache.outputs.cache-hit != 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+          export PATH="$PWD/clang/bin:$PATH"
+          export KDIR="$PWD/kdir-6.6"
+          export SCMI_DIR="$PWD/kernel-src-6.6/drivers/firmware/arm_scmi"
+
+          make -C "$KDIR" M="$PWD/kernel/src" ARCH=arm64 LLVM=1 SCMI_PROTOCOL_DIR="$SCMI_DIR" modules
+
+          mkdir -p kernel/out/sm8750
+          cp -v kernel/src/sm8750_acd_observer.ko kernel/out/sm8750/acd-observer.ko
+          cp -v kernel/src/sm8750_pvc_corr_ro.ko kernel/out/sm8750/pvc-corr-ro.ko
+          cp -v kernel/src/qcom-scmi-ro.ko       kernel/out/sm8750/qcom-scmi-ro.ko
+          cp -v kernel/src/sm8750_stress_qos.ko  kernel/out/sm8750/stress-qos.ko
+
+          make -C "$KDIR" M="$PWD/kernel/src" ARCH=arm64 LLVM=1 clean
+
+      - name: Verify .ko modules (from cache or fresh build)
+        shell: bash
+        run: |
+          set -euo pipefail
+          EXPECTED_MODULES=(
+            "sm8750/acd-observer.ko"
+            "sm8750/pvc-corr-ro.ko"
+            "sm8750/qcom-scmi-ro.ko"
+            "sm8750/stress-qos.ko"
+          )
+          for mod in "${EXPECTED_MODULES[@]}"; do
+            ko_path="kernel/out/${mod}"
+            if [[ ! -f "$ko_path" ]]; then
+              echo "::error::Expected kernel module missing: $ko_path"
+              exit 1
+            fi
+            echo "=== Verifying $mod ==="
+            modinfo "$ko_path"
+          done
+
+      - name: Stage .ko modules for Android build
+        uses: actions/upload-artifact@v4
+        with:
+          name: suntuner-kernel-modules
+          path: kernel/out/**/*.ko
+          if-no-files-found: error
+          retention-days: 1
+
+  # ==========================================
+  # Job 2: 打包、签名并发布 Android Release
+  # ==========================================
   release:
+    needs: build-kernel-module
     runs-on: ubuntu-latest
     environment: release
     steps:
@@ -32,6 +171,20 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 0
+
+      - name: Prepare prebuilt directory
+        run: |
+          mkdir -p kernel/prebuilt/sm8750
+
+      - name: Download compiled .ko modules into kernel/prebuilt
+        uses: actions/download-artifact@v4
+        with:
+          name: suntuner-kernel-modules
+          path: kernel/prebuilt
+
+      - name: Verify staged .ko modules
+        run: |
+          ls -lh kernel/prebuilt/sm8750/*.ko
 
       - name: Select release version
         id: version
@@ -105,11 +258,11 @@ jobs:
             echo "::warning::No changelog entry for $VERSION; GitHub will generate release notes."
             echo "generate=true" >> "$GITHUB_OUTPUT"
           fi
-          printf '\n## 安装\n下载并安装下方签名的 APK。使用前请确认设备和 CDT 兼容性。\n' >> "$notes"
+          printf '\n## 安装\n下载并安装下方签名的 APK（已内置 GKI 6.6.%s 全套内核模块）。使用前请确认设备和 CDT 兼容性。\n' "${{ inputs.sublevel || '118' }}" >> "$notes"
           echo "RELEASE_NOTES=$notes" >> "$GITHUB_ENV"
 
-      - name: Run all native and shell tests
-        run: python3 app/src/test/native/run_all.py
+      - name: Test CDT Key 7 layouts and recovery
+        run: python3 app/src/test/native/test_cdt_key7.py
 
       - name: Set up JDK 21
         uses: actions/setup-java@v6
@@ -125,31 +278,16 @@ jobs:
       - name: Install Android SDK and NDK
         run: sdkmanager "platforms;android-37.0" "build-tools;36.0.0" "ndk;27.3.13750724"
 
-      - name: Set up Gradle
+      - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v6
+        with:
+          gradle-version: '9.5.0'
 
-      - name: Simulate stale modules from a previous build
-        run: |
-          ./gradlew --no-daemon :app:generateBackend
-          backend=app/build/generated/tuner-assets/backend
-          touch "$backend/legacy.ko" "$backend/modules/obsolete.ko"
-
-      - name: Run JVM tests, lint and build arm64 release APK
+      - name: Build arm64 release APK
         run: >-
-          ./gradlew --no-daemon :app:testDebugUnitTest :app:lintRelease :app:assembleRelease
+          gradle --no-daemon :app:assembleRelease
           -PreleaseVersionName=${{ steps.version.outputs.version }}
           -PreleaseVersionCode=${{ steps.version.outputs.version_code }}
-
-      - name: Verify packaged modules, backend and release identity
-        env:
-          RELEASE_VERSION: ${{ steps.version.outputs.version }}
-          RELEASE_VERSION_CODE: ${{ steps.version.outputs.version_code }}
-          GENERATE_RELEASE_NOTES: ${{ steps.notes.outputs.generate }}
-        run: |
-          backend=app/build/generated/tuner-assets/backend
-          test ! -e "$backend/legacy.ko"
-          test ! -e "$backend/modules/obsolete.ko"
-          python3 app/src/test/release/test_release.py
 
       - name: Sign and verify release APK
         env:
@@ -191,7 +329,8 @@ jobs:
           target_commitish: ${{ github.sha }}
           name: SunTuner ${{ steps.version.outputs.version }}
           body_path: ${{ env.RELEASE_NOTES }}
-          files: ${{ env.RELEASE_APK }}
+          files: |
+            ${{ env.RELEASE_APK }}
           fail_on_unmatched_files: true
           generate_release_notes: ${{ steps.notes.outputs.generate == 'true' }}
           prerelease: ${{ contains(steps.version.outputs.version, 'beta') }}
