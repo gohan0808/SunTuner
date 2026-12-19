@@ -1,12 +1,17 @@
 /* Read-only Qualcomm XBL CPR + QFPROM fuse voltage plan calculator.
- * Supports SM8750 / SM8750P (Pakala, BOOT.MXF.2.5.1) and
- * SM8845 / SM8850 (Molokai / Kaanapali, BOOT.MXF.2.5.3).
+ * Supports:
+ *   - SM8750 / SM8750P (Pakala, BOOT.MXF.2.5.1, static ELF CPR root)
+ *   - SM8845 / SM8850 / SM8850P (Molokai / Kaanapali, BOOT.MXF.2.5.3, static ELF CPR root)
+ *   - SM8950 / SM8950P / SM8975 / SM8975P (Pebble/Maili & Art/Hawi, BOOT.XBL.3.0, "80dp" vplan_mini + vplan)
  * Computes Stock (Key 7 = 0) and Key 7 = 1 voltage tables for all CPRF rails
- * directly from on-device xbl, optional xbl_config (/cpr*.bin), and QFPROM nvmem.
+ * directly from on-device xbl / vplan_mini / vplan, optional xbl_config (cpr*.bin), and QFPROM nvmem.
  * Performs no writes to any block device, sysfs, or hardware register.
  */
 #define _POSIX_C_SOURCE 200809L
 
+#ifdef __ANDROID__
+#include <sys/system_properties.h>
+#endif
 #include <ctype.h>
 #include <dirent.h>
 #include <errno.h>
@@ -17,11 +22,13 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <strings.h>
 #include <sys/stat.h>
 #include <time.h>
 #include <unistd.h>
 
 #define MAX_XBL_BYTES (16u * 1024u * 1024u)
+#define MAX_VPLAN_BYTES (8u * 1024u * 1024u)
 #define MAX_XCFG_BYTES (8u * 1024u * 1024u)
 #define DEFAULT_QFPROM_BASE 0x221c8000ULL
 #define MAX_QFPROM_REGION_BYTES (64u * 1024u)
@@ -30,6 +37,9 @@
 #define MAX_MODES 64u
 #define MAX_SUBROWS 16u
 #define MAX_OVERRIDES 512u
+#define MAX_FUSE_PARTS 16u
+#define MAX_MARGINS 32u
+#define MAX_V300_RAILS 32u
 
 typedef struct {
     uint64_t vaddr;
@@ -479,10 +489,39 @@ static bool is_valid_rail_name(const char *s) {
 
 static bool is_cpr_override_filename(const char *name, size_t nlen) {
     while (nlen > 0u && name[nlen - 1u] == '\0') nlen--;
-    if (nlen < 8u || nlen > 48u) return false;
-    if (memcmp(name, "/cpr", 4) != 0) return false;
+    if (nlen > 0u && name[0] == '/') {
+        name++;
+        nlen--;
+    }
+    if (nlen < 7u || nlen > 48u) return false;
+    if (memcmp(name, "cpr", 3) != 0) return false;
     if (memcmp(name + nlen - 4u, ".bin", 4) != 0) return false;
-    return nlen == 8u || name[4] == '_';
+    return nlen == 7u || name[3] == '_';
+}
+
+static size_t trim_zero_padded_cpr_bytes(const uint8_t *data, size_t sz, size_t rec_sz) {
+    if (rec_sz == 0u || sz < rec_sz) return 0u;
+    size_t active = 0u;
+    while (active + rec_sz <= sz) {
+        bool all_zero = true;
+        for (size_t j = 0u; j < rec_sz; j++) {
+            if (data[active + j] != 0u) {
+                all_zero = false;
+                break;
+            }
+        }
+        if (all_zero) {
+            for (size_t j = active + rec_sz; j < sz; j++) {
+                if (data[j] != 0u) return 0u;
+            }
+            return active;
+        }
+        active += rec_sz;
+    }
+    for (size_t j = active; j < sz; j++) {
+        if (data[j] != 0u) return 0u;
+    }
+    return active;
 }
 
 static bool looks_like_cpr_records(const uint8_t *data, size_t sz, size_t rec_sz) {
@@ -521,17 +560,37 @@ static size_t parse_cpr_bin_overrides(const uint8_t *xcfg, size_t xlen, CprOverr
                 size_t data_off = off + (size_t)rel;
                 if (data_off <= xlen && sz <= xlen - data_off) {
                     const uint8_t *data = xcfg + data_off;
+                    const uint8_t *rec_data = data;
+                    size_t rec_bytes = (size_t)sz;
                     size_t rec_sz = 0;
-                    if (looks_like_cpr_records(data, (size_t)sz, 16u)) {
-                        rec_sz = 16u;
-                    } else if (looks_like_cpr_records(data, (size_t)sz, 12u)) {
-                        rec_sz = 12u;
+                    /* BOOT.XBL.3.0 prefixes slot-1 cpr.bin entries with a uint32 byte length. */
+                    if (sz >= 20u) {
+                        uint32_t chunk_len = rd32(data);
+                        if (chunk_len >= 16u && chunk_len <= sz - 4u && (chunk_len % 16u) == 0u &&
+                            looks_like_cpr_records(data + 4u, (size_t)chunk_len, 16u)) {
+                            rec_data = data + 4u;
+                            rec_bytes = (size_t)chunk_len;
+                            rec_sz = 16u;
+                        }
+                    }
+                    if (rec_sz == 0u) {
+                        size_t trimmed16 = trim_zero_padded_cpr_bytes(data, (size_t)sz, 16u);
+                        if (trimmed16 != 0u && looks_like_cpr_records(data, trimmed16, 16u)) {
+                            rec_bytes = trimmed16;
+                            rec_sz = 16u;
+                        } else {
+                            size_t trimmed12 = trim_zero_padded_cpr_bytes(data, (size_t)sz, 12u);
+                            if (trimmed12 != 0u && looks_like_cpr_records(data, trimmed12, 12u)) {
+                                rec_bytes = trimmed12;
+                                rec_sz = 12u;
+                            }
+                        }
                     }
                     if (rec_sz != 0u) {
-                        size_t count = (size_t)sz / rec_sz;
+                        size_t count = rec_bytes / rec_sz;
                         if (count > max_out) count = max_out;
                         for (size_t k = 0; k < count; k++) {
-                            const uint8_t *rec = data + k * rec_sz;
+                            const uint8_t *rec = rec_data + k * rec_sz;
                             out[k].rail_id = rd32(rec);
                             out[k].row_1based = rd32(rec + 4u);
                             out[k].val1 = rds32(rec + 8u);
@@ -682,11 +741,12 @@ static uint32_t read_sysfs_foundry_id(void) {
     return (ok && val <= 0xffffu) ? (uint32_t)val : 0u;
 }
 
-/* Standard Qualcomm VLVM level mapping extracted from Pakala (SM8750/SM8750P)
- * and Kaanapali/Molokai (SM8850/SM8845) CPRDxe tables. Synthetic intermediate
- * codes 51, 54, 76 distinguish the 3 sub-corners inserted in BOOT.MXF.2.5.3.
+/* Standard Qualcomm VLVM level mapping extracted from Pakala (SM8750/SM8750P),
+ * Kaanapali/Molokai (SM8850/SM8845) CPRDxe tables, and Hawi/Maili (SM8975/SM8950)
+ * BOOT.XBL.3.0 + AOP ARC tables. Synthetic intermediate codes 51, 54, 76 distinguish
+ * sub-corners inserted in BOOT.MXF.2.5.3; v300 maps all 49 mode indices (0..48).
  */
-static uint32_t corner_to_vlvl(uint32_t corner, bool is_v253) {
+static uint32_t corner_to_vlvl(uint32_t corner, int engine_ver) {
     static const uint16_t pakala_map[] = {
         0, 16, 48, 50, 52, 56, 60, 64, 72, 80, 96, 128, 144, 192, 224,
         256, 288, 320, 336, 384, 400, 416, 432, 448, 452, 456, 464, 480
@@ -695,14 +755,27 @@ static uint32_t corner_to_vlvl(uint32_t corner, bool is_v253) {
         0, 16, 48, 50, 51, 52, 54, 56, 60, 64, 72, 76, 80, 96, 128, 144,
         192, 224, 256, 288, 320, 336, 384, 400, 416, 432, 448, 452, 456, 464, 480
     };
-    if (is_v253) {
+    static const uint16_t hawi_map[] = {
+        0,   16,  48,  49,  50,  51,  52,  53,  54,  55,
+        56,  58,  59,  60,  64,  72,  76,  80,  96,  128,
+        144, 145, 146, 192, 224, 225, 256, 288, 289, 320,
+        336, 352, 384, 400, 416, 417, 418, 419, 432, 448,
+        449, 450, 451, 452, 456, 457, 458, 464, 480
+    };
+    if (engine_ver >= 300) {
+        if (corner < sizeof(hawi_map) / sizeof(hawi_map[0])) {
+            return hawi_map[corner];
+        }
+        return 0u;
+    }
+    if (engine_ver >= 253) {
         if (corner < sizeof(kaanapali_map) / sizeof(kaanapali_map[0])) {
             return kaanapali_map[corner];
         }
-    } else {
-        if (corner < sizeof(pakala_map) / sizeof(pakala_map[0])) {
-            return pakala_map[corner];
-        }
+        return 0u;
+    }
+    if (corner < sizeof(pakala_map) / sizeof(pakala_map[0])) {
+        return pakala_map[corner];
     }
     return 0u;
 }
@@ -1013,31 +1086,979 @@ static bool compute_rail_table(const ElfView *ev, const QfpromStore *qf,
     return true;
 }
 
-static uint32_t parse_chip_ver(const char *s) {
-    if (!s || !s[0]) return 0x20000u;
-    unsigned maj = 0, min = 0;
-    if (sscanf(s, "%u.%u", &maj, &min) == 2 && maj <= 15u && min <= 255u) {
-        return (maj << 16) | min;
+/* Preferred display order: EBI first (highest impact), then GPU, SoC bus/mem, media/AI, modem/LPI */
+static const uint32_t RAIL_DISPLAY_ORDER[] = {
+    0x104u, 0x103u, 0x10au, 0x112u, 0x101u, 0x100u, 0x107u,
+    0x106u, 0x10bu, 0x108u, 0x109u, 0x102u, 0x401u, 0x400u
+};
+
+/* ---------- BOOT.XBL.3.0 ("80dp" serialized vplan_mini + vplan) engine ---------- */
+
+typedef struct {
+    const uint8_t *p;
+    size_t len;
+    size_t pos;
+} BufReader;
+
+static bool br_need(const BufReader *r, size_t n) {
+    return r->pos <= r->len && n <= r->len - r->pos;
+}
+
+static bool br_u8(BufReader *r, uint8_t *out) {
+    if (!br_need(r, 1u)) return false;
+    *out = r->p[r->pos++];
+    return true;
+}
+
+static bool br_u16(BufReader *r, uint16_t *out) {
+    if (!br_need(r, 2u)) return false;
+    *out = rd16(r->p + r->pos);
+    r->pos += 2u;
+    return true;
+}
+
+static bool br_u32(BufReader *r, uint32_t *out) {
+    if (!br_need(r, 4u)) return false;
+    *out = rd32(r->p + r->pos);
+    r->pos += 4u;
+    return true;
+}
+
+static bool br_s32(BufReader *r, int32_t *out) {
+    if (!br_need(r, 4u)) return false;
+    *out = rds32(r->p + r->pos);
+    r->pos += 4u;
+    return true;
+}
+
+static bool br_skip(BufReader *r, size_t n) {
+    if (!br_need(r, n)) return false;
+    r->pos += n;
+    return true;
+}
+
+typedef struct {
+    uint64_t addr;
+    uint32_t shift;
+    uint32_t mask;
+} FusePart;
+
+typedef struct {
+    uint16_t count;
+    FusePart parts[MAX_FUSE_PARTS];
+} FuseList;
+
+typedef struct {
+    uint8_t rmin;
+    uint8_t rmax;
+    uint8_t fmin;
+    uint8_t fmax;
+    MarginAdj adj;
+} MarginRow;
+
+typedef struct {
+    uint32_t interp;
+    uint32_t freq;
+    uint32_t ceil_uv;
+    uint32_t floor_uv;
+} SubMode;
+
+typedef struct {
+    uint32_t corner;
+    uint32_t fref;
+    uint8_t nmargins;
+    MarginRow margins[MAX_MARGINS];
+    bool has_fuse[5];
+    FuseList fuses[5];
+    uint8_t nsubs;
+    SubMode subs[MAX_SUBROWS];
+} V300Mode;
+
+typedef struct {
+    uint32_t rail_id;
+    char name[52];
+    bool has_vp;
+    bool has_en;
+    bool has_aging;
+    uint32_t func_id;
+    uint16_t pmic_step;
+    uint32_t fuse_step;
+    FuseList rev_fuses;
+    uint8_t nmodes;
+    V300Mode modes[MAX_MODES];
+} V300Rail;
+
+typedef struct {
+    V300Rail *rails;
+    size_t count;
+    uint32_t crc_mini;
+    uint32_t crc_full;
+} V300RailSet;
+
+static bool decode_fuse_list(const QfpromStore *qf, const FuseList *fl,
+                             int32_t step_mul, bool is_signed, int32_t *out) {
+    *out = 0;
+    if (!fl || fl->count == 0u) return true;
+    uint32_t val = 0;
+    uint32_t total_bits = 0;
+    for (uint16_t i = 0; i < fl->count; i++) {
+        uint64_t addr = fl->parts[i].addr;
+        uint32_t shift = fl->parts[i].shift;
+        uint32_t mask = fl->parts[i].mask;
+        if (shift >= 32u) return false;
+        uint32_t word = 0;
+        if (!qfprom_read32(qf, addr, &word)) return false;
+        uint32_t m = mask >> shift;
+        uint32_t bw = 0;
+        while (m > 0u) {
+            bw++;
+            m >>= 1u;
+        }
+        if (bw == 0u || total_bits + bw > 31u) return false;
+        uint32_t bits = (word & mask) >> shift;
+        val = (val << bw) | bits;
+        total_bits += bw;
     }
-    return 0x20000u;
+    if (is_signed && total_bits > 0u) {
+        uint32_t mb = total_bits - 1u;
+        uint32_t mag = val & ((1u << mb) - 1u);
+        int32_t res = (int32_t)mag * step_mul;
+        if ((val >> mb) & 1u) res = -res;
+        *out = res;
+    } else {
+        uint32_t mask = (total_bits >= 32u) ? 0xffffffffu : ((1u << total_bits) - 1u);
+        *out = (int32_t)(val & mask) * step_mul;
+    }
+    return true;
+}
+
+static bool select_margin_row(const MarginRow *rows, uint8_t cnt,
+                              uint32_t cpr_rev, uint32_t foundry, MarginAdj *out) {
+    if (!rows || cnt == 0u) return false;
+    uint32_t target_foundry = foundry;
+    bool foundry_ok = false;
+    uint32_t fallback_foundry = 0u;
+    bool has_rev_match = false;
+    for (uint8_t i = 0; i < cnt; i++) {
+        if (cpr_rev >= rows[i].rmin && cpr_rev <= rows[i].rmax) {
+            has_rev_match = true;
+            fallback_foundry = rows[i].fmax;
+            if (foundry >= rows[i].fmin && foundry <= rows[i].fmax) {
+                foundry_ok = true;
+            }
+        }
+    }
+    if (!has_rev_match) return false;
+    if (!foundry_ok) target_foundry = fallback_foundry;
+
+    for (uint8_t i = 0; i < cnt; i++) {
+        if (target_foundry >= rows[i].fmin && target_foundry <= rows[i].fmax &&
+            cpr_rev >= rows[i].rmin && cpr_rev <= rows[i].rmax) {
+            *out = rows[i].adj;
+            return true;
+        }
+    }
+    return false;
+}
+
+static bool br_read_fuse_parts(BufReader *r, uint16_t cnt, FuseList *out) {
+    if (out) out->count = 0;
+    if (cnt > MAX_FUSE_PARTS) return false;
+    for (uint16_t i = 0; i < cnt; i++) {
+        uint32_t addr = 0, shift = 0, mask = 0;
+        if (!br_u32(r, &addr) || !br_u32(r, &shift) || !br_u32(r, &mask)) return false;
+        if (out) {
+            out->parts[i].addr = (uint64_t)addr;
+            out->parts[i].shift = shift;
+            out->parts[i].mask = mask;
+        }
+    }
+    if (out) out->count = cnt;
+    return true;
+}
+
+static bool parse_v300_vp_variant(const uint8_t *buf, size_t len, V300Rail *rail) {
+    BufReader r = {buf, len, 0};
+    /* Header: u16 sz + u16 pad + 12-byte version (foundry, min_rev, max_rev) */
+    if (!br_skip(&r, 16u)) return false;
+    uint8_t vp_hdr[5];
+    for (int i = 0; i < 5; i++) {
+        if (!br_u8(&r, &vp_hdr[i])) return false;
+    }
+    uint8_t nmodes = vp_hdr[0];
+    if (nmodes == 0u || nmodes > MAX_MODES) return false;
+    uint8_t corners[MAX_MODES];
+    for (uint8_t m = 0; m < nmodes; m++) {
+        if (!br_u8(&r, &corners[m])) return false;
+    }
+    if (vp_hdr[2] == 1u && !br_skip(&r, 5u)) return false;
+    if (vp_hdr[3] == 1u) {
+        uint8_t pad = 0, kvcnt = 0;
+        if (!br_u8(&r, &pad) || !br_u8(&r, &kvcnt)) return false;
+        if (!br_skip(&r, (size_t)kvcnt * 3u)) return false;
+    }
+    if (vp_hdr[4] != 1u) return false;
+
+    memset(rail->modes, 0, sizeof(rail->modes));
+    rail->nmodes = nmodes;
+    for (uint8_t m = 0; m < nmodes; m++) {
+        V300Mode *md = &rail->modes[m];
+        md->corner = corners[m];
+        uint8_t mhdr[17];
+        for (int i = 0; i < 17; i++) {
+            if (!br_u8(&r, &mhdr[i])) return false;
+        }
+        md->fref = rd32(mhdr);
+        uint8_t has_margins = mhdr[4];
+        uint8_t has_fuses = mhdr[5];
+        uint8_t has_quot = mhdr[14];
+        uint8_t nsubs = mhdr[15];
+        uint8_t has_submodes = mhdr[16];
+
+        if (has_margins == 1u) {
+            uint8_t mcnt = 0, pad = 0;
+            if (!br_u8(&r, &mcnt) || !br_u8(&r, &pad)) return false;
+            for (uint8_t k = 0; k < mcnt; k++) {
+                uint8_t rmin = 0, rmax = 0, fnd = 0;
+                int32_t om = 0, cm = 0, ftc = 0, age = 0, slt = 0;
+                if (!br_u8(&r, &rmin) || !br_u8(&r, &rmax) || !br_u8(&r, &fnd) ||
+                    !br_s32(&r, &om) || !br_s32(&r, &cm) || !br_s32(&r, &ftc) ||
+                    !br_s32(&r, &age) || !br_s32(&r, &slt)) {
+                    return false;
+                }
+                if (md->nmargins < MAX_MARGINS) {
+                    MarginRow *row = &md->margins[md->nmargins++];
+                    row->rmin = rmin;
+                    row->rmax = rmax;
+                    row->fmin = fnd;
+                    row->fmax = fnd;
+                    row->adj.open_margin = om;
+                    row->adj.closed_margin = cm;
+                    row->adj.max_floor_to_ceil = ftc;
+                    row->adj.aging_deduct = age;
+                    row->adj.slt_margin = slt;
+                }
+            }
+        }
+        if (has_fuses == 1u) {
+            uint8_t ff[5];
+            for (int fi = 0; fi < 5; fi++) {
+                if (!br_u8(&r, &ff[fi])) return false;
+            }
+            for (int fi = 0; fi < 5; fi++) {
+                if (ff[fi] == 1u) {
+                    uint16_t fcnt = 0;
+                    uint8_t fpad = 0;
+                    if (!br_u16(&r, &fcnt) || !br_u8(&r, &fpad)) return false;
+                    if (!br_read_fuse_parts(&r, fcnt, &md->fuses[fi])) return false;
+                    md->has_fuse[fi] = (fcnt > 0u);
+                }
+            }
+        }
+        if (has_quot == 1u) {
+            uint8_t pad = 0, qcnt = 0;
+            if (!br_u8(&r, &pad) || !br_u8(&r, &qcnt)) return false;
+            for (uint8_t q = 0; q < qcnt; q++) {
+                uint8_t qsub = 0;
+                if (!br_u8(&r, &qsub)) return false;
+                if (!br_skip(&r, 3u + (size_t)qsub * 3u)) return false;
+            }
+        }
+        if (has_submodes == 1u) {
+            if (nsubs == 0u || nsubs > MAX_SUBROWS) return false;
+            md->nsubs = nsubs;
+            for (uint8_t s = 0; s < nsubs; s++) {
+                if (!br_u32(&r, &md->subs[s].interp) ||
+                    !br_u32(&r, &md->subs[s].freq) ||
+                    !br_u32(&r, &md->subs[s].ceil_uv) ||
+                    !br_u32(&r, &md->subs[s].floor_uv)) {
+                    return false;
+                }
+            }
+        } else {
+            return false;
+        }
+    }
+    return r.pos == r.len;
+}
+
+static bool parse_v300_rail_entry(const uint8_t *buf, size_t len, uint32_t chip_ver, V300Rail *rail) {
+    memset(rail, 0, sizeof(*rail));
+    BufReader r = {buf, len, 0};
+    if (!br_skip(&r, 0x1eu)) return false;
+    uint8_t flags[8];
+    for (int i = 0; i < 8; i++) {
+        if (!br_u8(&r, &flags[i])) return false;
+    }
+
+    if (flags[3] == 1u) {
+        uint32_t rid = 0;
+        uint8_t num_vp = 0, vp_en = 0, num_aging = 0, aging_en = 0;
+        if (!br_u32(&r, &rid) || !br_u8(&r, &num_vp) || !br_u8(&r, &vp_en) ||
+            !br_u8(&r, &num_aging) || !br_u8(&r, &aging_en)) {
+            return false;
+        }
+        rail->rail_id = rid;
+        const uint8_t *chosen_vp = NULL;
+        size_t chosen_vp_len = 0;
+        for (uint8_t vi = 0; vi < num_vp; vi++) {
+            if (!br_need(&r, 16u)) return false;
+            uint16_t sz = rd16(r.p + r.pos);
+            if (sz < 16u || !br_need(&r, (size_t)sz)) return false;
+            const uint8_t *vp_ptr = r.p + r.pos;
+            uint32_t min_rev = rd32(vp_ptr + 8u);
+            uint32_t max_rev = rd32(vp_ptr + 12u);
+            if (!chosen_vp && chip_ver >= min_rev && chip_ver <= max_rev) {
+                chosen_vp = vp_ptr;
+                chosen_vp_len = (size_t)sz;
+            }
+            r.pos += (size_t)sz;
+        }
+        if (vp_en == 1u && chosen_vp != NULL) {
+            if (!parse_v300_vp_variant(chosen_vp, chosen_vp_len, rail)) return false;
+            rail->has_vp = true;
+        }
+        if (aging_en == 1u) {
+            rail->has_aging = (num_aging > 0u);
+            for (uint8_t ai = 0; ai < num_aging; ai++) {
+                if (!br_need(&r, 2u)) return false;
+                uint16_t sz_a = rd16(r.p + r.pos);
+                if (sz_a < 2u || !br_skip(&r, (size_t)sz_a)) return false;
+            }
+        }
+    }
+
+    if (flags[4] == 1u) {
+        for (uint8_t hi = 0; hi < flags[2]; hi++) {
+            if (!br_need(&r, 2u)) return false;
+            uint16_t sz_h = rd16(r.p + r.pos);
+            if (sz_h < 2u || !br_skip(&r, (size_t)sz_h)) return false;
+        }
+    }
+
+    if (flags[5] == 1u) {
+        uint8_t rhdr[12];
+        for (int i = 0; i < 12; i++) {
+            if (!br_u8(&r, &rhdr[i])) return false;
+        }
+        if (rhdr[6] == 1u) {
+            if (!br_need(&r, 50u)) return false;
+            memcpy(rail->name, r.p + r.pos, 50u);
+            rail->name[50] = '\0';
+            r.pos += 50u;
+        }
+        if (rhdr[11] == 1u) {
+            if (!br_skip(&r, (size_t)rhdr[5])) return false;
+        }
+    }
+
+    if (flags[6] == 1u) {
+        for (uint8_t ei = 0; ei < flags[1]; ei++) {
+            if (!br_need(&r, 2u)) return false;
+            uint16_t sz_e = rd16(r.p + r.pos);
+            if (sz_e < 0x33u || !br_need(&r, (size_t)sz_e)) return false;
+            const uint8_t *ep = r.p + r.pos;
+            uint32_t func_id = rd32(ep + 8u);
+            uint16_t fuse_cnt = rd16(ep + 13u);
+            uint16_t step_size = rd16(ep + 16u);
+            uint32_t fuse_step = rd32(ep + 18u);
+            uint32_t min_rev = rd32(ep + 0x27u + 4u);
+            uint32_t max_rev = rd32(ep + 0x27u + 8u);
+            if (!rail->has_en && chip_ver >= min_rev && chip_ver <= max_rev &&
+                (size_t)0x33u + (size_t)fuse_cnt * 12u <= (size_t)sz_e) {
+                BufReader fr = {ep + 0x33u, (size_t)sz_e - 0x33u, 0};
+                FuseList fl;
+                if (br_read_fuse_parts(&fr, fuse_cnt, &fl)) {
+                    rail->func_id = func_id;
+                    rail->pmic_step = step_size;
+                    rail->fuse_step = fuse_step;
+                    rail->rev_fuses = fl;
+                    rail->has_en = true;
+                }
+            }
+            r.pos += (size_t)sz_e;
+        }
+    }
+
+    return rail->has_vp && rail->has_en && rail->pmic_step > 0u && is_valid_rail_name(rail->name);
+}
+
+static bool find_80dp_block(const uint8_t *buf, size_t len, const uint8_t **out_ptr, size_t *out_len) {
+    if (!buf || len < 24u) return false;
+    for (size_t off = 0; off + 24u <= len; off += 4u) {
+        if (memcmp(buf + off, "80dp", 4) != 0) continue;
+        uint32_t total_sz = rd32(buf + off + 4u);
+        uint8_t ver = buf[off + 8u];
+        uint8_t nchips = buf[off + 9u];
+        if (ver != 1u || nchips == 0u || nchips > 16u) continue;
+        if (total_sz < 12u + (uint32_t)nchips * 12u || (size_t)total_sz > len - off) continue;
+        *out_ptr = buf + off;
+        *out_len = (size_t)total_sz;
+        return true;
+    }
+    return false;
+}
+
+static uint32_t resolve_v300_chip_family(const char *soc_arg, const uint8_t *dp_buf, size_t dp_len) {
+#ifdef __ANDROID__
+    char soc_buf[96] = {0};
+#endif
+    const char *soc = soc_arg;
+    if ((!soc || !soc[0]) && dp_buf && dp_len >= 24u && dp_buf[9] == 1u) {
+        return rd32(dp_buf + 12u);
+    }
+    if (!soc || !soc[0]) {
+#ifdef __ANDROID__
+        if (__system_property_get("ro.soc.model", soc_buf) > 0) {
+            soc = soc_buf;
+        }
+#endif
+    }
+    if (soc && soc[0]) {
+        if (strncasecmp(soc, "SM8975", 6) == 0 || strcasecmp(soc, "HAWI") == 0 || strcasecmp(soc, "ART") == 0) {
+            return 0xaau;
+        }
+        if (strncasecmp(soc, "SM8950", 6) == 0 || strcasecmp(soc, "MAILI") == 0 || strcasecmp(soc, "PEBBLE") == 0) {
+            return 0xadu;
+        }
+        char *end = NULL;
+        errno = 0;
+        unsigned long parsed = strtoul(soc, &end, 0);
+        if (errno == 0 && end && *end == '\0' && parsed > 0UL && parsed <= 0xffffUL) {
+            return (uint32_t)parsed;
+        }
+    }
+    FILE *f = fopen("/sys/devices/soc0/soc_id", "r");
+    if (f) {
+        unsigned long sid = 0;
+        int ok = fscanf(f, "%lu", &sid) == 1;
+        fclose(f);
+        if (ok) {
+            if (sid == 707UL || sid == 708UL) return 0xaau; /* Art / ArtP (SM8975/P) */
+            if (sid == 735UL || sid == 736UL) return 0xadu; /* Pebble / PebbleP (SM8950/P) */
+        }
+    }
+    return 0u;
+}
+
+static bool load_v300_partition(const char *path, uint32_t *chip_family_io, uint32_t chip_ver,
+                                V300RailSet *set, uint32_t *crc_out) {
+    if (!path || !path[0] || strcmp(path, "-") == 0) return false;
+    size_t len = 0;
+    uint8_t *buf = read_all_bounded(path, MAX_VPLAN_BYTES, &len);
+    if (!buf) return false;
+
+    const uint8_t *dp = NULL;
+    size_t dp_len = 0;
+    if (!find_80dp_block(buf, len, &dp, &dp_len)) {
+        free(buf);
+        return false;
+    }
+
+    if (*chip_family_io == 0u) {
+        *chip_family_io = resolve_v300_chip_family(NULL, dp, dp_len);
+    }
+    uint32_t fam = *chip_family_io;
+    if (fam == 0u) {
+        free(buf);
+        return false;
+    }
+
+    uint8_t nchips = dp[9];
+    uint32_t chip_off = 0, chip_sz = 0;
+    bool found_chip = false;
+    for (uint8_t i = 0; i < nchips; i++) {
+        size_t off = 12u + (size_t)i * 12u;
+        if (off + 12u > dp_len) break;
+        uint32_t cid = rd32(dp + off);
+        uint32_t coff = rd32(dp + off + 4u);
+        uint32_t csz = rd32(dp + off + 8u);
+        if (cid == fam) {
+            if ((size_t)coff < dp_len && csz >= 10u && (size_t)csz <= dp_len - (size_t)coff) {
+                chip_off = coff;
+                chip_sz = csz;
+                found_chip = true;
+            }
+            break;
+        }
+    }
+    if (!found_chip) {
+        free(buf);
+        return false;
+    }
+
+    const uint8_t *cb = dp + chip_off;
+    uint8_t ndir = cb[1];
+    if (crc_out) *crc_out = rd32(cb + 6u);
+    if (10u + (size_t)ndir * 17u > (size_t)chip_sz) {
+        free(buf);
+        return false;
+    }
+
+    bool added_any = false;
+    for (uint8_t i = 0; i < ndir; i++) {
+        size_t eoff = 10u + (size_t)i * 17u;
+        uint32_t etype = rd32(cb + eoff);
+        uint32_t rel_off = rd32(cb + eoff + 8u);
+        uint8_t enabled = cb[eoff + 16u];
+        if (enabled != 1u || etype != 1u) continue;
+        if (rel_off >= chip_sz) continue;
+
+        V300Rail *tmp = calloc(1, sizeof(*tmp));
+        if (!tmp) break;
+        if (parse_v300_rail_entry(cb + rel_off, (size_t)chip_sz - (size_t)rel_off, chip_ver, tmp)) {
+            bool dup = false;
+            for (size_t k = 0; k < set->count; k++) {
+                if (set->rails[k].rail_id == tmp->rail_id) {
+                    dup = true;
+                    break;
+                }
+            }
+            if (!dup && set->count < MAX_V300_RAILS) {
+                set->rails[set->count++] = *tmp;
+                added_any = true;
+            }
+        }
+        free(tmp);
+    }
+
+    free(buf);
+    return added_any;
+}
+
+static bool compute_v300_rail_uv(const V300Rail *rail, const QfpromStore *qf,
+                                 const CprOverride *ovs, size_t novs,
+                                 uint32_t foundry_id, bool key7,
+                                 uint32_t *out_hi_uv, uint32_t *out_lo_uv,
+                                 int32_t *out_slt, uint32_t *out_rev) {
+    uint8_t nmodes = rail->nmodes;
+    if (nmodes == 0u || nmodes > MAX_MODES || rail->pmic_step == 0u) return false;
+
+    int32_t rev_i = 0;
+    if (!decode_fuse_list(qf, &rail->rev_fuses, 1, false, &rev_i)) return false;
+    uint32_t rev = (uint32_t)rev_i;
+    *out_rev = rev;
+
+    int64_t st_hi[MAX_MODES][MAX_SUBROWS];
+    int64_t st_lo[MAX_MODES][MAX_SUBROWS];
+    bool has_volt_fuse[MAX_MODES];
+    bool has_off_fuse[MAX_MODES];
+    bool has_adj_mode[MAX_MODES];
+    bool margin_baked[MAX_MODES];
+    MarginAdj mode_adj[MAX_MODES];
+    int64_t eff_open_margin[MAX_MODES];
+    bool has_quot_fuses = false;
+
+    memset(st_hi, 0, sizeof(st_hi));
+    memset(st_lo, 0, sizeof(st_lo));
+    memset(has_volt_fuse, 0, sizeof(has_volt_fuse));
+    memset(has_off_fuse, 0, sizeof(has_off_fuse));
+    memset(has_adj_mode, 0, sizeof(has_adj_mode));
+    memset(margin_baked, 0, sizeof(margin_baked));
+    memset(mode_adj, 0, sizeof(mode_adj));
+    memset(eff_open_margin, 0, sizeof(eff_open_margin));
+
+    for (uint8_t m = 0; m < nmodes; m++) {
+        const V300Mode *md = &rail->modes[m];
+        has_volt_fuse[m] = md->has_fuse[0];
+        if (md->has_fuse[0] && md->has_fuse[1]) {
+            has_quot_fuses = true;
+        }
+        has_off_fuse[m] = md->has_fuse[4];
+        has_adj_mode[m] = select_margin_row(md->margins, md->nmargins, rev, foundry_id, &mode_adj[m]);
+        if (has_adj_mode[m]) {
+            /* BOOT.XBL.3.0 unconditionally folds aging_deduct into open_margin during init,
+             * and additionally folds slt_margin when CDT Platform Key 7 != 0. */
+            eff_open_margin[m] = (int64_t)mode_adj[m].open_margin
+                + (int64_t)mode_adj[m].aging_deduct
+                + (key7 ? (int64_t)mode_adj[m].slt_margin : 0LL);
+            out_slt[m] = mode_adj[m].slt_margin;
+        } else {
+            eff_open_margin[m] = 0;
+            out_slt[m] = 0;
+        }
+    }
+
+    /* Pass 1: descending open-loop/floor from fused modes */
+    int64_t cur_hi = 0, cur_lo = 0;
+    bool have_cur = false;
+    for (int m = (int)nmodes - 1; m >= 0; m--) {
+        const V300Mode *md = &rail->modes[m];
+        if (!have_cur) {
+            const SubMode *last_sub = &md->subs[md->nsubs - 1u];
+            cur_hi = (int64_t)last_sub->ceil_uv;
+            cur_lo = (int64_t)last_sub->floor_uv;
+            have_cur = true;
+        }
+        if (has_volt_fuse[m]) {
+            int32_t steps = 0;
+            if (!decode_fuse_list(qf, &md->fuses[0], 1, true, &steps)) return false;
+            cur_hi = (int64_t)md->fref + (int64_t)rail->fuse_step * (int64_t)steps;
+            cur_lo = has_adj_mode[m] ? (cur_hi - (int64_t)mode_adj[m].max_floor_to_ceil) : cur_hi;
+        } else if (has_off_fuse[m]) {
+            cur_hi = (int64_t)md->fref;
+            cur_lo = has_adj_mode[m] ? (cur_hi - (int64_t)mode_adj[m].max_floor_to_ceil) : cur_hi;
+        }
+        for (uint8_t s = 0; s < md->nsubs; s++) {
+            st_hi[m][s] = cur_hi;
+            st_lo[m][s] = cur_lo;
+        }
+    }
+
+    /* Pass 2: linear interpolation (percentage or frequency-based for quot-fused rails) */
+    for (uint8_t m = 0; m < nmodes; m++) {
+        const V300Mode *md = &rail->modes[m];
+        if (has_volt_fuse[m]) continue;
+
+        int hi = (int)m + 1;
+        while (hi < (int)nmodes && !has_volt_fuse[hi]) hi++;
+        int lo = (int)m - 1;
+        while (lo >= 0 && !has_volt_fuse[lo]) lo--;
+        if (hi >= (int)nmodes || lo < 0) continue;
+
+        for (uint8_t s = 0; s < md->nsubs; s++) {
+            uint32_t interp = md->subs[s].interp;
+            uint8_t sh = (s < rail->modes[hi].nsubs) ? s : (uint8_t)(rail->modes[hi].nsubs - 1u);
+            uint8_t sl = (s < rail->modes[lo].nsubs) ? s : (uint8_t)(rail->modes[lo].nsubs - 1u);
+
+            if (has_quot_fuses) {
+                int64_t hi_v = st_hi[hi][sh];
+                int64_t hi_lo_v = st_lo[hi][sh];
+                int64_t lo_v = st_hi[lo][sl];
+                int64_t lo_lo_v = st_lo[lo][sl];
+                bool baked = false;
+                if (has_adj_mode[hi] || has_adj_mode[lo]) {
+                    if (has_adj_mode[hi]) {
+                        hi_v += eff_open_margin[hi];
+                        hi_lo_v += eff_open_margin[hi];
+                    }
+                    if (has_adj_mode[lo]) {
+                        lo_v += eff_open_margin[lo];
+                        lo_lo_v += eff_open_margin[lo];
+                    }
+                    baked = true;
+                    if ((!has_adj_mode[m] || mode_adj[m].slt_margin == 0) &&
+                        (mode_adj[hi].slt_margin != 0 || mode_adj[lo].slt_margin != 0)) {
+                        int32_t slt_hi = mode_adj[hi].slt_margin;
+                        int32_t slt_lo = mode_adj[lo].slt_margin;
+                        out_slt[m] = (slt_hi < slt_lo) ? slt_hi : slt_lo;
+                    }
+                }
+                if (interp != 0u) {
+                    int64_t dh = (hi_v - lo_v) * (int64_t)interp;
+                    int64_t dl = (hi_lo_v - lo_lo_v) * (int64_t)interp;
+                    st_hi[m][s] = lo_v + (dh / 100LL);
+                    st_lo[m][s] = lo_lo_v + (dl / 100LL);
+                    if (baked && s == md->nsubs - 1u) margin_baked[m] = true;
+                } else {
+                    uint32_t f_hi = rail->modes[hi].subs[sh].freq;
+                    uint32_t f_lo = rail->modes[lo].subs[sl].freq;
+                    uint32_t f_cur = md->subs[s].freq;
+                    if (f_hi > f_lo) {
+                        int64_t slope_x100 = ((hi_v - lo_v) * 100LL) / (int64_t)(f_hi - f_lo);
+                        int64_t df = (f_hi >= f_cur) ? (int64_t)(f_hi - f_cur) : 0LL;
+                        int64_t drop = (df * slope_x100) / 100LL;
+                        st_hi[m][s] = hi_v - drop;
+                        st_lo[m][s] = hi_lo_v - drop;
+                        if (baked && s == md->nsubs - 1u) margin_baked[m] = true;
+                    }
+                }
+            } else if (interp != 0u) {
+                int64_t dh = (st_hi[hi][sh] - st_hi[lo][sl]) * (int64_t)interp;
+                int64_t dl = (st_lo[hi][sh] - st_lo[lo][sl]) * (int64_t)interp;
+                st_hi[m][s] = st_hi[lo][sl] + (dh / 100LL);
+                st_lo[m][s] = st_lo[lo][sl] + (dl / 100LL);
+            }
+        }
+    }
+
+    /* Pass 3: secondary offset fuses (fuses[4] signed + fuses[2] unsigned) */
+    for (int m = (int)nmodes - 1; m >= 0; m--) {
+        const V300Mode *md = &rail->modes[m];
+        int32_t s_steps = 0, u_steps = 0;
+        if (md->has_fuse[4] && !decode_fuse_list(qf, &md->fuses[4], 1, true, &s_steps)) return false;
+        if (md->has_fuse[2] && !decode_fuse_list(qf, &md->fuses[2], 1, false, &u_steps)) return false;
+        int32_t total_steps = s_steps + u_steps;
+        if (total_steps != 0) {
+            for (uint8_t s = 0; s < md->nsubs; s++) {
+                st_hi[m][s] += (int64_t)rail->fuse_step * (int64_t)total_steps;
+                if (has_adj_mode[m] && mode_adj[m].max_floor_to_ceil != 0) {
+                    st_lo[m][s] = st_hi[m][s] - (int64_t)mode_adj[m].max_floor_to_ceil;
+                } else {
+                    st_lo[m][s] = st_hi[m][s];
+                }
+            }
+        }
+    }
+
+    /* Pass 4: margins + cpr.bin + clamp + PMIC step ceiling round + monotonic clamp */
+    uint32_t prev_hi = 0u, prev_lo = 0u;
+    for (uint8_t m = 0; m < nmodes; m++) {
+        const V300Mode *md = &rail->modes[m];
+        int64_t om = margin_baked[m] ? 0LL : eff_open_margin[m];
+        int64_t ov_uv = (int64_t)lookup_override(ovs, novs, rail->rail_id, (uint32_t)m + 1u) * 1000LL;
+        uint8_t last_s = md->nsubs - 1u;
+        uint32_t cl = md->subs[last_s].ceil_uv;
+        uint32_t fl = md->subs[last_s].floor_uv;
+        int64_t v0 = st_hi[m][last_s] + om + ov_uv;
+        int64_t v1 = st_lo[m][last_s] + om + ov_uv;
+        if (v0 < (int64_t)fl) v0 = fl;
+        if (v0 > (int64_t)cl) v0 = cl;
+        if (v1 < (int64_t)fl) v1 = fl;
+        if (v1 > (int64_t)cl) v1 = cl;
+        if (v1 > v0) v1 = v0;
+        uint32_t u0 = round_up_step((uint32_t)v0, rail->pmic_step);
+        uint32_t u1 = round_up_step((uint32_t)v1, rail->pmic_step);
+        if (u0 < prev_hi) {
+            u0 = prev_hi;
+            u1 = prev_lo;
+        } else {
+            prev_hi = u0;
+            prev_lo = u1;
+        }
+        if (rail->func_id != 2u && rail->func_id != 4u) u1 = u0;
+        out_hi_uv[m] = u0;
+        out_lo_uv[m] = u1;
+    }
+    return true;
+}
+
+static bool matching_v300_corners(const V300Rail *bx, const V300Rail *mxg) {
+    if (bx->nmodes != mxg->nmodes) return false;
+    for (uint8_t m = 0; m < bx->nmodes; m++) {
+        if (bx->modes[m].corner != mxg->modes[m].corner) return false;
+    }
+    return true;
+}
+
+static bool valid_coupled_range(const V300Rail *rail, int m, uint32_t hi, uint32_t lo) {
+    const V300Mode *mode = &rail->modes[m];
+    const SubMode *limits = &mode->subs[mode->nsubs - 1u];
+    return limits->floor_uv <= lo && lo <= hi && hi <= limits->ceil_uv &&
+           lo % rail->pmic_step == 0u && hi % rail->pmic_step == 0u;
+}
+
+/* BX depends on the final MXG voltage at this corner and the next one.
+ * Work downwards so that raising MXG never invalidates a previously computed BX. */
+static bool couple_v300_rails(const V300Rail *bx, uint32_t *bx_hi, uint32_t *bx_lo,
+                              const V300Rail *mxg, uint32_t *mxg_hi, uint32_t *mxg_lo) {
+    const uint32_t max_diff_uv = 230000u;
+    for (int m = bx->nmodes - 1; m >= 0; --m) {
+        if (bx->modes[m].corner == 1u) continue;
+        uint32_t next_hi = m + 1 < mxg->nmodes ? mxg_hi[m + 1] : 0u;
+        uint32_t required = next_hi > mxg_hi[m] ? next_hi : mxg_hi[m];
+        uint32_t min_lo = required > max_diff_uv ? required - max_diff_uv : 0u;
+        if (bx_lo[m] < min_lo) bx_lo[m] = round_up_step(min_lo, bx->pmic_step);
+        if (bx_hi[m] < bx_lo[m]) bx_hi[m] = bx_lo[m];
+        if (mxg_hi[m] < bx_hi[m]) {
+            mxg_hi[m] = round_up_step(bx_hi[m], mxg->pmic_step);
+            mxg_lo[m] = mxg_hi[m];
+        }
+
+        /* Clamping either rail down to its ceiling could undo the coupling. */
+        uint64_t max_mxg = (uint64_t)bx_lo[m] + max_diff_uv;
+        if (!valid_coupled_range(bx, m, bx_hi[m], bx_lo[m]) ||
+            !valid_coupled_range(mxg, m, mxg_hi[m], mxg_lo[m]) ||
+            mxg_hi[m] < bx_hi[m] || mxg_hi[m] > max_mxg || next_hi > max_mxg) {
+            return false;
+        }
+    }
+    return true;
+}
+
+static int run_v300_mode(uint64_t t0, const char *vplan_mini_path, const char *vplan_path,
+                         uint32_t chip_family, const QfpromStore *qf,
+                         const CprOverride *ovs, size_t novs, uint32_t chip_ver) {
+    V300RailSet set;
+    memset(&set, 0, sizeof(set));
+    set.rails = calloc(MAX_V300_RAILS, sizeof(*set.rails));
+    if (!set.rails) {
+        fprintf(stderr, "ERROR 内存不足\n");
+        return 1;
+    }
+
+    load_v300_partition(vplan_mini_path, &chip_family, chip_ver, &set, &set.crc_mini);
+    load_v300_partition(vplan_path, &chip_family, chip_ver, &set, &set.crc_full);
+
+    if (set.count == 0u) {
+        free(set.rails);
+        return -1; /* Caller may fall back to legacy ELF XBL scan */
+    }
+
+    uint32_t foundry_id = read_sysfs_foundry_id();
+    typedef struct {
+        const V300Rail *rail;
+        bool valid;
+        uint32_t rev;
+        uint32_t s_hi[MAX_MODES];
+        uint32_t s_lo[MAX_MODES];
+        uint32_t k_hi[MAX_MODES];
+        uint32_t k_lo[MAX_MODES];
+        int32_t slt[MAX_MODES];
+    } ComputedV300;
+
+    ComputedV300 *computed = calloc(set.count, sizeof(*computed));
+    if (!computed) {
+        free(set.rails);
+        fprintf(stderr, "ERROR 内存不足\n");
+        return 1;
+    }
+
+    ssize_t idx_bx = -1, idx_mxg = -1;
+    for (size_t i = 0; i < set.count; i++) {
+        computed[i].rail = &set.rails[i];
+        uint32_t rev_s = 0, rev_k = 0;
+        if (compute_v300_rail_uv(&set.rails[i], qf, ovs, novs, foundry_id, false,
+                                 computed[i].s_hi, computed[i].s_lo, computed[i].slt, &rev_s) &&
+            compute_v300_rail_uv(&set.rails[i], qf, ovs, novs, foundry_id, true,
+                                 computed[i].k_hi, computed[i].k_lo, computed[i].slt, &rev_k)) {
+            computed[i].valid = true;
+            computed[i].rev = rev_s;
+            if (set.rails[i].rail_id == 0x112u) idx_bx = (ssize_t)i;
+            if (set.rails[i].rail_id == 0x10au) idx_mxg = (ssize_t)i;
+        }
+    }
+
+    ComputedV300 *bx = idx_bx >= 0 ? &computed[idx_bx] : NULL;
+    ComputedV300 *mxg = idx_mxg >= 0 ? &computed[idx_mxg] : NULL;
+    if (!bx || !mxg || !matching_v300_corners(bx->rail, mxg->rail) ||
+        !couple_v300_rails(bx->rail, bx->s_hi, bx->s_lo, mxg->rail, mxg->s_hi, mxg->s_lo) ||
+        !couple_v300_rails(bx->rail, bx->k_hi, bx->k_lo, mxg->rail, mxg->k_hi, mxg->k_lo)) {
+        /* Never publish an uncoupled BX or MXG as a final voltage plan. */
+        if (bx) bx->valid = false;
+        if (mxg) mxg->valid = false;
+    }
+
+    char cpr_hash[32];
+    snprintf(cpr_hash, sizeof(cpr_hash), "%08x%08x", set.crc_mini, set.crc_full);
+
+    bool printed_header = false;
+    for (size_t oi = 0; oi < sizeof(RAIL_DISPLAY_ORDER) / sizeof(RAIL_DISPLAY_ORDER[0]); oi++) {
+        uint32_t target_rid = RAIL_DISPLAY_ORDER[oi];
+        const ComputedV300 *found = NULL;
+        for (size_t i = 0; i < set.count; i++) {
+            if (computed[i].valid && computed[i].rail->rail_id == target_rid) {
+                found = &computed[i];
+                break;
+            }
+        }
+        if (!found) continue;
+
+        if (!printed_header) {
+            uint64_t elapsed = monotonic_us() - t0;
+            printf("CPR_OK version=2 engine=v300 chip_ver=0x%x cpr_rev=%u hash=%s cpr_bin_entries=%zu qfprom_regions=%zu elapsed_us=%" PRIu64 "\n",
+                   chip_ver, found->rev, cpr_hash, novs, qf->count, elapsed);
+            printed_header = true;
+        }
+
+        const V300Rail *r = found->rail;
+        printf("RAIL id=0x%x name=%s func=%u aging=%u step_uv=%u modes=%u\n",
+               r->rail_id, r->name, r->func_id, r->has_aging ? 1u : 0u,
+               (unsigned)r->pmic_step, (unsigned)r->nmodes);
+        for (uint8_t m = 0; m < r->nmodes; m++) {
+            uint32_t corner = r->modes[m].corner;
+            uint32_t vlvl = corner_to_vlvl(corner, 300);
+            printf("MODE id=0x%x idx=%u corner=%u vlvl=%u stock_hi=%u stock_lo=%u key7_hi=%u key7_lo=%u slt_uv=%d\n",
+                   r->rail_id, (unsigned)m, corner, vlvl,
+                   found->s_hi[m] / 1000u, found->s_lo[m] / 1000u,
+                   found->k_hi[m] / 1000u, found->k_lo[m] / 1000u,
+                   found->slt[m]);
+        }
+    }
+
+    free(computed);
+    free(set.rails);
+    if (!printed_header) {
+        fprintf(stderr, "ERROR 未计算出任何有效电源轨电压表\n");
+        return 1;
+    }
+    printf("CPR_END elapsed_us=%" PRIu64 "\n", monotonic_us() - t0);
+    return 0;
+}
+
+static bool parse_chip_ver(const char *s, uint32_t *version) {
+    if (!s || !isdigit((unsigned char)*s)) return false;
+    char *end;
+    unsigned long major = strtoul(s, &end, 10);
+    if (major > 15u || *end != '.' || !isdigit((unsigned char)end[1])) return false;
+    unsigned long minor = strtoul(end + 1, &end, 10);
+    if (minor > 255u || *end != '\0') return false;
+    *version = (uint32_t)((major << 16) | minor);
+    return true;
 }
 
 int main(int argc, char **argv) {
     uint64_t t0 = monotonic_us();
-    if (argc < 3 || argc > 5) {
-        fprintf(stderr, "ERROR usage: cpr_rails_tool <xbl> <qfprom_file_or_dir|auto> [xbl_config] [soc_rev]\n");
+    const char *pos[4] = {NULL, NULL, NULL, NULL};
+    int npos = 0;
+    const char *vplan_mini_path = NULL;
+    const char *vplan_path = NULL;
+    const char *soc_arg = NULL;
+
+    for (int i = 1; i < argc; i++) {
+        if (strcmp(argv[i], "--vplan-mini") == 0 && i + 1 < argc) {
+            vplan_mini_path = argv[++i];
+        } else if (strcmp(argv[i], "--vplan") == 0 && i + 1 < argc) {
+            vplan_path = argv[++i];
+        } else if (strcmp(argv[i], "--soc") == 0 && i + 1 < argc) {
+            soc_arg = argv[++i];
+        } else if (argv[i][0] == '-' && argv[i][1] != '\0') {
+            fprintf(stderr, "ERROR usage: cpr_rails_tool <xbl|-> <qfprom_file_or_dir|auto> [xbl_config] [soc_rev] [--vplan-mini <path>] [--vplan <path>] [--soc <model>]\n");
+            return 2;
+        } else if (npos < 4) {
+            pos[npos++] = argv[i];
+        } else {
+            fprintf(stderr, "ERROR usage: cpr_rails_tool <xbl|-> <qfprom_file_or_dir|auto> [xbl_config] [soc_rev] [--vplan-mini <path>] [--vplan <path>] [--soc <model>]\n");
+            return 2;
+        }
+    }
+
+    if (npos < 2) {
+        fprintf(stderr, "ERROR usage: cpr_rails_tool <xbl|-> <qfprom_file_or_dir|auto> [xbl_config] [soc_rev] [--vplan-mini <path>] [--vplan <path>] [--soc <model>]\n");
         return 2;
     }
 
-    const char *xbl_path = argv[1];
-    const char *qf_path = argv[2];
-    const char *xcfg_path = (argc >= 4 && argv[3][0] && strcmp(argv[3], "-") != 0) ? argv[3] : NULL;
-    uint32_t chip_ver = (argc >= 5) ? parse_chip_ver(argv[4]) : 0x20000u;
+    const char *xbl_path = pos[0];
+    const char *qf_path = pos[1];
+    const char *xcfg_path = (npos >= 3 && pos[2][0] && strcmp(pos[2], "-") != 0) ? pos[2] : NULL;
+    uint32_t chip_ver = 0x20000u; /* Legacy XBL default only. */
+    bool have_revision = npos >= 4 && parse_chip_ver(pos[3], &chip_ver);
 
     QfpromStore qf;
     if (!qfprom_load(qf_path, &qf)) {
         fprintf(stderr, "ERROR 无法读取 QFPROM 熔丝 (%s)\n", qf_path);
         return 1;
+    }
+
+    CprOverride overrides[MAX_OVERRIDES];
+    size_t novs = 0;
+    if (xcfg_path) {
+        size_t xlen = 0;
+        uint8_t *xcfg = read_all_bounded(xcfg_path, MAX_XCFG_BYTES, &xlen);
+        if (xcfg) {
+            novs = parse_cpr_bin_overrides(xcfg, xlen, overrides, MAX_OVERRIDES);
+            free(xcfg);
+        }
+    }
+
+    /* Try BOOT.XBL.3.0 ("80dp" vplan_mini + vplan) first when partition paths are provided */
+    if ((vplan_mini_path && vplan_mini_path[0] && strcmp(vplan_mini_path, "-") != 0) ||
+        (vplan_path && vplan_path[0] && strcmp(vplan_path, "-") != 0)) {
+        uint32_t family = resolve_v300_chip_family(soc_arg, NULL, 0);
+        if (have_revision) {
+            int rc300 = run_v300_mode(t0, vplan_mini_path, vplan_path, family,
+                                      &qf, overrides, novs, chip_ver);
+            if (rc300 >= 0) {
+                qfprom_free(&qf);
+                return rc300;
+            }
+        }
+        /* SM89xx uses vplan. Legacy ELF tables cannot substitute for a missing match. */
+        if (family == 0xadu || family == 0xaau || strcmp(xbl_path, "-") == 0) {
+            fprintf(stderr, "ERROR 当前 vplan 分区未找到匹配的 CPR 电压表结构\n");
+            qfprom_free(&qf);
+            return 1;
+        }
     }
 
     size_t xbl_len = 0;
@@ -1059,17 +2080,6 @@ int main(int argc, char **argv) {
         return 1;
     }
 
-    CprOverride overrides[MAX_OVERRIDES];
-    size_t novs = 0;
-    if (xcfg_path) {
-        size_t xlen = 0;
-        uint8_t *xcfg = read_all_bounded(xcfg_path, MAX_XCFG_BYTES, &xlen);
-        if (xcfg) {
-            novs = parse_cpr_bin_overrides(xcfg, xlen, overrides, MAX_OVERRIDES);
-            free(xcfg);
-        }
-    }
-
     uint32_t counts = 0;
     uint64_t vvp_arr = 0, rail_arr = 0, en_arr = 0;
     elf_r32(&ev, root_va + 0x08u, &counts);
@@ -1081,18 +2091,12 @@ int main(int argc, char **argv) {
 
     bool is_v253 = detect_v253_engine(&ev, vvp_arr, rail_cnt, chip_ver);
 
-    /* Preferred display order: EBI first (highest impact), then GPU, SoC bus/mem, media/AI, modem/LPI */
-    static const uint32_t order[] = {
-        0x104u, 0x103u, 0x10au, 0x101u, 0x100u, 0x107u,
-        0x106u, 0x108u, 0x109u, 0x102u, 0x401u, 0x400u
-    };
-
     uint32_t foundry_id = read_sysfs_foundry_id();
     uint32_t global_rev = 0;
     bool printed_header = false;
 
-    for (size_t oi = 0; oi < sizeof(order) / sizeof(order[0]); oi++) {
-        uint32_t target_rid = order[oi];
+    for (size_t oi = 0; oi < sizeof(RAIL_DISPLAY_ORDER) / sizeof(RAIL_DISPLAY_ORDER[0]); oi++) {
+        uint32_t target_rid = RAIL_DISPLAY_ORDER[oi];
         char rname[24] = {0};
         uint64_t found_vvp = 0, found_en = 0;
 
@@ -1180,7 +2184,7 @@ int main(int argc, char **argv) {
         printf("RAIL id=0x%x name=%s func=%u aging=%u step_uv=%u modes=%u\n",
                target_rid, rname, func_id, aging_ptr ? 1u : 0u, (unsigned)step_uv, (unsigned)nmodes);
         for (uint8_t m = 0; m < nmodes; m++) {
-            uint32_t vlvl = corner_to_vlvl(corners[m], is_v253);
+            uint32_t vlvl = corner_to_vlvl(corners[m], is_v253 ? 253 : 251);
             printf("MODE id=0x%x idx=%u corner=%u vlvl=%u stock_hi=%u stock_lo=%u key7_hi=%u key7_lo=%u slt_uv=%d\n",
                    target_rid, (unsigned)m, corners[m], vlvl,
                    s_hi[m], s_lo[m], k_hi[m], k_lo[m], slt[m]);

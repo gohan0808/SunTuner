@@ -149,6 +149,7 @@
     <string name="compat_selinux_disabled">Desactivado</string>
     <string name="compat_no_root_hint">Se conservó la info del modelo y kernel. Revisa el acceso Root y reintenta.</string>
     <string name="compat_archive_hint">Al guardar se recopilan uefi, xbl, xbl_config activos y la configuración legible del kernel.</string>
+    <string name="compat_archive_hint_vplan">Al guardar se recopilan uefi, xbl, xbl_config, vplan, vplan_mini activos y la configuración legible del kernel.</string>
 
     <!-- Stress test & run details -->
     <string name="benchmark_title">Prueba de estrés</string>
@@ -161,6 +162,7 @@
     <string name="benchmark_freq_mode">Frec.</string>
     <string name="freq_mode_system">Auto</string>
     <string name="freq_mode_max">Máx.</string>
+    <string name="freq_mode_fixed_trial">Probar frecuencia fija</string>
     <string name="freq_mode_fixed">Fija</string>
     <string name="benchmark_workload">Carga</string>
     <string name="workload_mixed">INT + FP</string>
@@ -174,6 +176,9 @@
     <string name="core_preset_all">Todos 0–7</string>
     <string name="core_preset_big">Grandes 6–7</string>
     <string name="core_preset_little">Medios/Peq. 0–5</string>
+    <string name="core_preset_prime">Prime 6–7</string>
+    <string name="core_preset_mid">Medios 3–5</string>
+    <string name="core_preset_little_tri">Peq. 0–2</string>
     <string name="core_preset_cpu6">Solo CPU6</string>
     <string name="benchmark_core_offline_desc">CPU%1$d desconectado</string>
     <string name="benchmark_core_offline">Off</string>
@@ -196,7 +201,7 @@
     <string name="run_target_unlocked">rango libre</string>
     <string name="run_target_suffix">objetivo %1$s (%2$s)</string>
     <string name="run_freq_range">Mín %1$s · Máx %2$s</string>
-    <string name="run_cluster_avg">PDP%1$d · Promedio %2$s MHz%3$s</string>
+    <string name="run_cluster_avg_named">%1$s · Promedio %2$s MHz%3$s</string>
     <string name="run_col_core">Núc.</string>
     <string name="run_col_clock">MHz</string>
     <string name="run_col_busy">Uso</string>
@@ -260,6 +265,9 @@
     <string name="cdt_recovered_previous">CDT anterior restaurado y verificado.</string>
     <string name="cdt_recovered_target">CDT objetivo de la operación anterior verificado.</string>
     <string name="cdt_recovered_plan_failed">%1$s Error al leer el plan de voltaje; actualiza más tarde.</string>
+    <string name="backend_err_unsupported_soc">Este chip no admite ajustes. Puedes comprobar la compatibilidad.</string>
+    <string name="backend_err_stress_cleanup">No se pudieron restaurar los ajustes de la CPU tras la prueba de estrés. Actualiza para reintentarlo antes de iniciar otra prueba.</string>
+    <string name="cdt_verified_status_missing">Se verificó el CDT, pero no se pudo leer el estado de la partición. Actualiza para confirmarlo antes de reiniciar.</string>
     <string name="cdt_verified_plan_missing">CDT verificado, pero falló la lectura del plan de voltaje. Actualiza más tarde.</string>
     <string name="cdt_unchanged_with_detail">CDT sin cambios.\n%1$s</string>
     <string name="cdt_write_not_started">La escritura no comenzó.</string>
@@ -301,7 +309,7 @@
     <string name="error_policy_freq_invalid">Tabla de frecuencias no válida para policy%1$d</string>
     <string name="error_scmi_plan_missing">Falta el plan SCMI</string>
     <string name="error_scmi_plan_incomplete">Plan SCMI incompleto</string>
-    <string name="error_sm8850_model_invalid">Falló la verificación del modelo de voltaje SM8850 SCMI</string>
+    <string name="error_scmi_model_invalid">Falló la verificación del modelo de voltaje %1$s SCMI</string>
     <string name="error_scmi_read_incomplete">Lectura SCMI incompleta</string>
     <string name="error_load_incomplete">El muestreo de la prueba de estrés no finalizó</string>
     <string name="error_load_duration_invalid">Duración de prueba no válida</string>
@@ -325,6 +333,7 @@
     <string name="backend_err_scmi_not_bound">El módulo SCMI PERF no está enlazado</string>
     <string name="backend_err_module_load_failed">Error al cargar %1$s (kernel %2$s)</string>
     <string name="backend_err_module_busy">El módulo %1$s está siendo usado por otro proceso</string>
+    <string name="backend_err_qos_parameters">No se pudieron validar los parámetros del módulo de frecuencia fija. La prueba no se inició.</string>
     <string name="backend_err_missing_qos_module">Falta un módulo de bloqueo de frecuencia compatible con este kernel</string>
     <string name="backend_err_qos_module_busy">El módulo de bloqueo de frecuencia está en uso por otra tarea</string>
     <string name="backend_err_cdt_not_found">Partición CDT no encontrada</string>
@@ -352,7 +361,7 @@
     <string name="backend_err_scmi_freq_mismatch">Las frecuencias del sistema no coinciden con el plan SCMI</string>
     <string name="backend_err_policy_no_perf">policy%1$s no tiene el gobernador performance</string>
     <string name="backend_err_policy_unsupported_freq">policy%1$s no admite %2$s kHz</string>
-    <string name="backend_err_policy_layout_mismatch">La distribución de CPU para policy%1$s no coincide con 6+2</string>
+    <string name="backend_err_policy_layout_mismatch">La distribución de CPU para policy%1$s no coincide con %2$s</string>
     <string name="backend_err_slot_changed">La ranura activa cambió; vuelve a comprobar</string>
     <string name="backend_err_no_config_gz">El kernel no proporciona un /proc/config.gz legible</string>
     <string name="backend_err_scmi_before_cdt_failed">Error al leer el plan SCMI; no se inició la escritura de CDT</string>
@@ -369,6 +378,7 @@
     <string name="backend_err_cpr_tool_missing">Falta el binario analizador de rieles de alimentación</string>
     <string name="backend_err_qfprom_not_found">No se encontró ningún nodo de fusibles QFPROM legible</string>
     <string name="backend_err_cpr_table_not_found">No se encontró una tabla de voltaje CPR compatible en la partición XBL</string>
+    <string name="backend_err_cpr_vplan_table_not_found">No se encontró una tabla de voltaje CPR compatible en las particiones vplan</string>
     <string name="backend_err_cpr_empty_result">No se pudo calcular ninguna tabla de voltaje de rieles válida</string>
     <string name="backend_err_xbl_partition_not_found">No se encontró la partición %1$s</string>
     <string name="backend_err_qfprom_read_failed">No se pudieron leer los fusibles QFPROM (%1$s)</string>
@@ -402,6 +412,10 @@
     <string name="rail_gfx_meaning">Alimenta el núcleo de sombreado de la GPU Adreno; determina el consumo y temperatura en juegos y gráficos.</string>
     <string name="rail_gmxc_title">Memoria GPU</string>
     <string name="rail_gmxc_meaning">Alimenta la caché interna y las matrices SRAM de la GPU.</string>
+    <string name="rail_bx_title">Bus principal del SoC</string>
+    <string name="rail_bx_meaning">Alimenta la interconexión de alta velocidad y el puente de memoria, acoplado con el riel de memoria GPU.</string>
+    <string name="rail_disp_title">Núcleo de pantalla</string>
+    <string name="rail_disp_meaning">Alimenta el núcleo dedicado del subsistema de pantalla y el pipeline de salida al panel.</string>
     <string name="rail_cx_title">Núcleo digital SoC</string>
     <string name="rail_cx_meaning">Alimenta la lógica digital compartida, interconexiones y controladores periféricos del SoC.</string>
     <string name="rail_mx_title">Matriz de memoria SoC</string>
@@ -433,9 +447,13 @@
     <string name="corner_generic">Nivel</string>
     <string name="voltage_more_desc">Más opciones</string>
     <string name="voltage_cluster_little">Clúster pequeño</string>
+    <string name="voltage_cluster_mid">Clúster medio</string>
     <string name="voltage_cluster_big">Clúster grande</string>
+    <string name="voltage_cluster_prime">Clúster Prime</string>
     <string name="voltage_cluster_short_little">Peq.</string>
+    <string name="voltage_cluster_short_mid">Medios</string>
     <string name="voltage_cluster_short_big">Grandes</string>
+    <string name="voltage_cluster_short_prime">Prime</string>
     <string name="voltage_cluster_generic">Clúster %1$d</string>
     <string name="voltage_section_clusters">Detalle por clúster</string>
     <string name="voltage_cluster_meta">%1$s–%2$s GHz · %3$d pts</string>
@@ -448,6 +466,7 @@
     <string name="rails_pill_pending">Escrito · reiniciar</string>
     <string name="rails_pill_active">Activo · %1$d/%2$d rieles</string>
     <string name="rails_sheet_state_stock">Stock</string>
+    <string name="rails_state_unconfirmed">Activación sin confirmar</string>
     <string name="rails_sheet_state_pending">Pendiente de reinicio</string>
     <string name="rails_sheet_state_active">Activo</string>
     <string name="rails_sheet_meta_with_state">%1$s · %2$d niveles · %3$s · %4$s</string>
@@ -457,6 +476,8 @@
     <string name="rail_ebi_short">Controlador de memoria DDR y PHY</string>
     <string name="rail_gfx_short">Núcleo de sombreado GPU Adreno</string>
     <string name="rail_gmxc_short">Caché interna y SRAM de la GPU</string>
+    <string name="rail_bx_short">Interconexión rápida y puente de memoria</string>
+    <string name="rail_disp_short">Pipeline de pantalla e interfaz del panel</string>
     <string name="rail_cx_short">Lógica digital y buses del SoC</string>
     <string name="rail_mx_short">Matrices SRAM internas del SoC</string>
     <string name="rail_mxc_short">Caché dedicada y núcleo de memoria</string>

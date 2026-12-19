@@ -18,18 +18,20 @@ import kotlinx.coroutines.withContext
 
 internal class TunerViewModel(app: Application) : AndroidViewModel(app) {
     private val backend = RootBackend(app)
-    private val isSm8850 = Build.VERSION.SDK_INT >= 31 &&
-        (Build.SOC_MODEL.equals("SM8850", ignoreCase = true) || Build.SOC_MODEL.equals("SM8850P", ignoreCase = true))
-    private val isSm8845 = Build.VERSION.SDK_INT >= 31 && Build.SOC_MODEL.equals("SM8845", ignoreCase = true)
-    private val usesSysfsFrequencies = isSm8850 || isSm8845 ||
-        (Build.VERSION.SDK_INT >= 31 && Build.SOC_MODEL.equals("SM8750P", ignoreCase = true))
+    private val platform = PlatformProfile.currentDevice()
+    private val usesSysfsFrequencies = platform.usesSysfsFrequencies
     private val crashLogStore = CrashLogStore(app)
     private val _crashLogState = MutableStateFlow(CrashLogState())
     val crashLogState = _crashLogState.asStateFlow()
     private val _cprRailState = MutableStateFlow(CprRailUiState())
     val cprRailState = _cprRailState.asStateFlow()
     private val thermal = app.getSystemService(PowerManager::class.java)
-    private val _state = MutableStateFlow(ScreenState(hasCdtFailureLog = backend.hasCdtFailureLog))
+    private val _state = MutableStateFlow(
+        ScreenState(
+            defaultTopology = platform.defaultTopology,
+            hasCdtFailureLog = backend.hasCdtFailureLog,
+        ),
+    )
     val state = _state.asStateFlow()
     private var control: LoadControl? = null
 
@@ -42,7 +44,7 @@ internal class TunerViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun refreshCprRails() {
-        if (_cprRailState.value.loading) return
+        if (!platform.supportsCprRails || _cprRailState.value.loading) return
         _cprRailState.update { it.copy(loading = true, error = null) }
         viewModelScope.launch {
             try {
@@ -52,7 +54,7 @@ internal class TunerViewModel(app: Application) : AndroidViewModel(app) {
                 throw e
             } catch (e: Exception) {
                 _cprRailState.update {
-                    it.copy(error = e.message?.take(220) ?: str(R.string.error_operation_failed))
+                    it.refreshFailed(e.message?.take(220) ?: str(R.string.error_operation_failed))
                 }
             } finally {
                 _cprRailState.update { it.copy(loading = false) }
@@ -162,6 +164,10 @@ internal class TunerViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun refresh() {
+        if (!platform.supported) {
+            _state.update { it.copy(error = str(R.string.backend_err_unsupported_soc)) }
+            return
+        }
         refreshCprRails()
         launchOperation(Operation.READING, str(R.string.status_reading)) {
         val wasUncertain = _state.value.cdtUncertain
@@ -201,16 +207,16 @@ internal class TunerViewModel(app: Application) : AndroidViewModel(app) {
                 it.copy(
                     benchmarkDevice = device,
                     cores = it.cores.intersect(device.online).ifEmpty { setOfNotNull(device.online.firstOrNull()) },
-                    frequencyMode = if (!device.fixedSupported && it.frequencyMode == FrequencyMode.FIXED) {
+                    frequencyMode = if (!device.canAttemptFixed && it.frequencyMode == FrequencyMode.FIXED) {
                         FrequencyMode.SYSTEM
                     } else it.frequencyMode,
-                    lastRun = it.lastRun.takeIf { _ -> it.benchmarkDevice == device },
+                    lastRun = it.lastRun.takeIf { _ -> device.sameCpuConfiguration(it.benchmarkDevice) },
                 )
             }
             device
         } else null
         val recoveryMessage = recovery.getOrThrow()
-        if (cpu?.voltagePlanSupported == false) {
+        if (cpu?.voltageModule == ModuleAvailability.UNAVAILABLE) {
             _state.update {
                 it.copy(plan = null, error = recoveryMessage)
             }
@@ -226,6 +232,7 @@ internal class TunerViewModel(app: Application) : AndroidViewModel(app) {
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
+            _state.update { it.copy(benchmarkDevice = cpu?.afterVoltageRead(success = false)) }
             if (recoveryMessage == null) throw e
             throw IllegalStateException(str(R.string.cdt_recovered_plan_failed, recoveryMessage), e)
         }
@@ -393,21 +400,28 @@ internal class TunerViewModel(app: Application) : AndroidViewModel(app) {
         if (!snapshot.benchmarkOnline.containsAll(config.cores)) return
         val plan = snapshot.plan
         val cpu = snapshot.benchmarkDevice ?: plan?.let {
-            BenchmarkDevice(it.bootId, it.online, it.current.frequenciesByDomain(), fixedSupported = true)
+            BenchmarkDevice(
+                bootId = it.bootId,
+                online = it.online,
+                frequencies = it.current.frequenciesByDomain(),
+                fixedModule = ModuleAvailability.AVAILABLE,
+                topology = it.topology,
+            )
         } ?: return
 
-        suspend fun verifyInputs() {
+        suspend fun verifyInputs(plan: DevicePlan?) {
             if (snapshot.benchmarkDevice != null) {
                 val current = backend.readBenchmarkDevice()
-                val activeDomains = config.cores.map(::domainFor).toSet()
+                val activeDomains = config.activeDomains
                 check(
                     current.bootId == cpu.bootId &&
+                        current.topology == cpu.topology &&
                         current.online.containsAll(config.cores) &&
                         activeDomains.all { current.frequencies[it] == cpu.frequencies[it] } &&
-                        (config.mode != FrequencyMode.FIXED || current.fixedSupported == cpu.fixedSupported),
+                        (config.mode != FrequencyMode.FIXED || current.fixedModule == cpu.fixedModule),
                 ) { str(R.string.error_device_state_changed) }
             }
-            if (plan != null && !isSm8845) {
+            if (plan != null && !platform.skipPreLoadPlanReRead) {
                 val current = backend.read()
                 updatePlan(current)
                 check(current.bootId == cpu.bootId && current.bootId == plan.bootId &&
@@ -420,14 +434,22 @@ internal class TunerViewModel(app: Application) : AndroidViewModel(app) {
             val session = LoadControl()
             control = session
             try {
-                verifyInputs()
-                if (session.isStopped()) return@launchOperation
-                val thermalStart = thermal?.currentThermalStatus
-                val stats = runTimedLoad(cpu, config, session, allowExtraFrequencies = snapshot.benchmarkDevice != null)
-                    ?: return@launchOperation
-                val thermalEnd = thermal?.currentThermalStatus
-                verifyInputs()
-                val run = LoadRun(config, plan?.current.orEmpty(), stats, thermalStart, thermalEnd)
+                val run = runVerifiedLoad(
+                    config, plan, ::verifyInputs,
+                    onUnavailable = { failure ->
+                        _state.update {
+                            it.copy(
+                                plan = null,
+                                benchmarkDevice = it.benchmarkDevice?.copy(voltageModule = ModuleAvailability.UNAVAILABLE),
+                                error = failure.message,
+                            )
+                        }
+                    },
+                    thermalStatus = { thermal?.currentThermalStatus },
+                ) {
+                    if (session.isStopped()) return@runVerifiedLoad null
+                    runTimedLoad(cpu, config, session, allowExtraFrequencies = snapshot.benchmarkDevice != null)
+                } ?: return@launchOperation
                 _state.update { it.copy(lastRun = run) }
             } finally {
                 control = null
@@ -444,7 +466,9 @@ internal class TunerViewModel(app: Application) : AndroidViewModel(app) {
         var firstPolicy: String? = null
         var ticks = 0
         return backend.runLoad(device, config, session, allowExtraFrequencies) { line ->
-            if (line.startsWith("PROGRESS ")) {
+            if (line == "QOS_CANDIDATE_FAILED") {
+                _state.update { it.rejectFixedCandidate() }
+            } else if (line.startsWith("PROGRESS ")) {
                 val policy = line.substringAfter(' ').substringBefore(' ')
                 // The worker emits one line per active policy each second.
                 if (firstPolicy == null) firstPolicy = policy
@@ -473,6 +497,7 @@ internal class TunerViewModel(app: Application) : AndroidViewModel(app) {
         val cores = it.cores.intersect(plan.online)
         it.copy(
             plan = plan,
+            benchmarkDevice = it.benchmarkDevice?.afterVoltageRead(success = true),
             cores = cores.ifEmpty { setOfNotNull(plan.online.firstOrNull()) },
             lastRun = it.lastRun.takeIf { run -> sameBoot && run?.plan == plan.current },
         )
@@ -516,4 +541,30 @@ internal class TunerViewModel(app: Application) : AndroidViewModel(app) {
             }
         }
     }
+}
+
+internal suspend fun runVerifiedLoad(
+    config: LoadConfig,
+    initialPlan: DevicePlan?,
+    verifyInputs: suspend (DevicePlan?) -> Unit,
+    onUnavailable: (CandidateScmiUnavailable) -> Unit,
+    thermalStatus: () -> Int?,
+    measure: suspend () -> LoadStats?,
+): LoadRun? {
+    var plan = initialPlan
+    suspend fun verify() {
+        try {
+            verifyInputs(plan)
+        } catch (failure: CandidateScmiUnavailable) {
+            // Keep checking CPU state even after dropping the optional voltage model.
+            plan = null
+            onUnavailable(failure)
+        }
+    }
+    verify()
+    val start = thermalStatus()
+    val stats = measure() ?: return null
+    val end = thermalStatus()
+    verify()
+    return LoadRun(config, plan?.current.orEmpty(), stats, start, end)
 }

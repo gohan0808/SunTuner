@@ -20,6 +20,7 @@ internal class CompatibilityReport(
     val kernel = text.lineSequence().firstOrNull { it.startsWith("KERNEL=") }?.substringAfter('=').orEmpty()
     val bootId = rootValues["DIAGNOSTIC_BOOT_ID"]?.takeIf { it.isNotBlank() }
     val slotSuffix = rootValues["DIAGNOSTIC_SLOT"]?.takeIf { it == "_a" || it == "_b" }
+    val hasVplanPartitions = rootValues["VPLAN_PARTITIONS"] == "present"
     val cdtDisk = rootValues["CDT_DISK"]
     val cdtLayout = rootValues["CDT_LAYOUT"]
     val cdtLayoutSource = rootValues["CDT_LAYOUT_SOURCE"]

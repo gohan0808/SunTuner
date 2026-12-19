@@ -683,17 +683,35 @@ static int read_platform_value(const char *path, unsigned long valid_bits, unsig
     return 1;
 }
 
+typedef struct {
+    const char *soc_model;
+    uint8_t cdt_version;
+    int requires_template;
+} soc_cdt_default_t;
+
+static const soc_cdt_default_t soc_cdt_defaults[] = {
+    {"SM8750",  5, 0},
+    {"SM8750P", 5, 1},
+    {"SM8845",  5, 1},
+    {"SM8850",  6, 0},
+    {"SM8850P", 6, 0},
+    {"SM8950",  5, 1},
+    {"SM8950P", 5, 1},
+    {"SM8975",  6, 1},
+    {"SM8975P", 6, 1},
+};
+
 static uint8_t default_cdt_version(int *requires_template) {
     *requires_template = 0;
 #ifdef __ANDROID__
     char soc[PROP_VALUE_MAX];
     if (__system_property_get("ro.soc.model", soc) > 0) {
-        if (strcasecmp(soc, "SM8750") == 0) return 5;
-        if (strcasecmp(soc, "SM8750P") == 0 || strcasecmp(soc, "SM8845") == 0) {
-            *requires_template = 1;
-            return 5;
+        for (size_t i = 0; i < sizeof(soc_cdt_defaults) / sizeof(*soc_cdt_defaults); ++i) {
+            if (strcasecmp(soc, soc_cdt_defaults[i].soc_model) == 0) {
+                *requires_template = soc_cdt_defaults[i].requires_template;
+                return soc_cdt_defaults[i].cdt_version;
+            }
         }
-        if (strcasecmp(soc, "SM8850") == 0 || strcasecmp(soc, "SM8850P") == 0) return 6;
     }
 #endif
     return 0;

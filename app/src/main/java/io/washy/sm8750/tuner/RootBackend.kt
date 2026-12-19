@@ -54,11 +54,27 @@ internal class LoadControl {
     }
 }
 
-private class CdtCommandTrace(val output: String, val exitCode: Int?, val failure: Exception?) {
+internal class CandidateScmiUnavailable(message: String) : IllegalStateException(message)
+
+internal class CdtCommandTrace(val output: String, val exitCode: Int?, val failure: Exception?) {
     fun field(name: String, delimiter: String = "="): String? =
         output.lineSequence().singleOrNull { it.startsWith("$name$delimiter") }?.substringAfter(delimiter)
 
     fun hasMarker(marker: String): Boolean = output.lineSequence().any { it == marker }
+
+    fun parsePartition(): CdtPartition {
+        failure?.let { throw it }
+        return CdtPartition(
+            bootId = requireNotNull(field("BOOT", " ")),
+            disk = requireNotNull(field("CDT_DISK")),
+            backupStatus = requireNotNull(field("CDT_BACKUP_STATUS")),
+            standalone = field("CDT_STANDALONE") == "1",
+            layoutCanEnable = field("CDT_LAYOUT_CAN_ENABLE") == "1" ||
+                field("CDT_EMPTY_CAN_ENABLE") == "1",
+            pendingReboot = field("CDT_PENDING_REBOOT") == "1",
+            bootCdt = field("BOOT_CDT") ?: "unknown",
+        )
+    }
 }
 
 internal class RootBackend(private val context: Context) {
@@ -178,7 +194,17 @@ internal class RootBackend(private val context: Context) {
             var missingFiles = 0
             ZipOutputStream(archive.outputStream().buffered()).use { zip ->
                 val inventory = StringBuilder("\n[diagnostic archive]\n")
-                for (name in listOf("uefi", "xbl", "xbl_config", "config.gz")) {
+                val diagnosticFiles = buildList {
+                    add("uefi")
+                    add("xbl")
+                    add("xbl_config")
+                    if (report.hasVplanPartitions) {
+                        add("vplan")
+                        add("vplan_mini")
+                    }
+                    add("config.gz")
+                }
+                for (name in diagnosticFiles) {
                     val isFirmware = name != "config.gz"
                     val entryName = if (isFirmware) "$name$slot.img" else name
                     val unavailable = when {
@@ -282,7 +308,7 @@ internal class RootBackend(private val context: Context) {
         }
 
     suspend fun readCdtPartition(): CdtPartition =
-        parsePartition(traceCommand(listOf("cdt_status"), StringBuilder()))
+        traceCommand(listOf("cdt_status"), StringBuilder()).parsePartition()
 
     suspend fun retryCdtRecovery(appendFailureLog: Boolean) = withContext(NonCancellable + Dispatchers.IO) {
         val log = StringBuilder()
@@ -298,19 +324,6 @@ internal class RootBackend(private val context: Context) {
             throw err
         }
         recovery.field("CDT_RECOVERY")
-    }
-
-    private fun parsePartition(trace: CdtCommandTrace): CdtPartition {
-        trace.failure?.let { throw it }
-        return CdtPartition(
-            bootId = requireNotNull(trace.field("BOOT", " ")),
-            disk = requireNotNull(trace.field("CDT_DISK")),
-            backupStatus = requireNotNull(trace.field("CDT_BACKUP_STATUS")),
-            standalone = trace.field("CDT_STANDALONE") == "1",
-            layoutCanEnable = trace.field("CDT_LAYOUT_CAN_ENABLE") == "1" ||
-                trace.field("CDT_EMPTY_CAN_ENABLE") == "1",
-            pendingReboot = trace.field("CDT_PENDING_REBOOT") == "1",
-        )
     }
 
     private suspend fun cdtCommand(args: List<String>, readVoltagePlan: Boolean): CdtOperationResult =
@@ -354,7 +367,7 @@ internal class RootBackend(private val context: Context) {
         }
 
         val partition = if (outcome == CdtOutcome.UNKNOWN) null else reportOrNull(log) {
-            parsePartition(traceCommand(listOf("cdt_status"), log))
+            traceCommand(listOf("cdt_status"), log).parsePartition()
         }
         val shouldReadPlan = readVoltagePlan && partition != null && !partition.standalone
         val plan = if (!shouldReadPlan) null else reportOrNull(log) {
@@ -362,14 +375,14 @@ internal class RootBackend(private val context: Context) {
             report.failure?.let { throw it }
             parsePlan(report.output, context)
         }
-        val reportMissing = shouldReadPlan && plan == null
+        val reportWarning = verifiedCdtReportWarning(partition, readVoltagePlan, plan)
         val writeFailure = analyzeCdtWriteFailure(args.firstOrNull().orEmpty(), outcome, operation.output, partition)
         val message = when {
             writeFailure != null && writeFailure.canExportBuiltCdt ->
                 str(R.string.cdt_write_failed_banner_export, str(writeFailure.reason.messageRes))
             writeFailure != null ->
                 str(R.string.cdt_write_failed_banner_retry, str(writeFailure.reason.messageRes))
-            outcome == CdtOutcome.VERIFIED -> if (reportMissing) str(R.string.cdt_verified_plan_missing) else null
+            outcome == CdtOutcome.VERIFIED -> reportWarning?.let { str(it) }
             outcome == CdtOutcome.UNCHANGED ->
                 str(R.string.cdt_unchanged_with_detail, operationFailure?.message ?: str(R.string.cdt_write_not_started))
             outcome == CdtOutcome.ROLLED_BACK -> str(R.string.cdt_rolled_back)
@@ -377,7 +390,7 @@ internal class RootBackend(private val context: Context) {
         }
         log.appendLine("FINAL_CDT_RESULT=$outcome")
         log.appendLine("END_UTC=${Instant.now()}")
-        val logSaved = (outcome != CdtOutcome.VERIFIED || operationFailure != null || reportMissing) &&
+        val logSaved = (outcome != CdtOutcome.VERIFIED || operationFailure != null || reportWarning != null) &&
             saveCdtFailureLog(log.toString())
         CdtOperationResult(outcome, partitionChanged, partition, plan, message, logSaved, writeFailure)
     }
@@ -480,10 +493,14 @@ internal class RootBackend(private val context: Context) {
         allowExtraFrequencies: Boolean,
         onLine: (String) -> Unit,
     ): LoadStats? {
+        val targetArg = if (config.mode == FrequencyMode.FIXED && config.targets.isNotEmpty()) {
+            "targets=" + config.targets.entries.sortedBy { it.key }.joinToString(",") { (domain, khz) -> "$domain:$khz" }
+        } else {
+            "targets=-"
+        }
         val args = listOf(
             "load", device.bootId, config.mask.toString(), config.threads.toString(), config.seconds.toString(),
-            config.mode.argument, (config.targets[0] ?: 0).toString(), (config.targets[1] ?: 0).toString(),
-            config.workload.argument,
+            config.mode.argument, targetArg, config.workload.argument,
         )
         return parseLoadStats(command(args, control, onLine), config, device.frequencies, allowExtraFrequencies, context)
     }
@@ -524,9 +541,13 @@ internal class RootBackend(private val context: Context) {
                     )
                 }
                 val errors = rawErrors.map { context.localizeBackendErrorLine(it) }
-                error(errors.joinToString("\n").ifBlank {
+                val message = errors.joinToString("\n").ifBlank {
                     output.trim().takeLast(500).ifBlank { str(R.string.error_root_cmd_failed) }
-                })
+                }
+                if (exitCode == 42 && args == listOf("read") && rawErrors.size == 1) {
+                    throw CandidateScmiUnavailable(message)
+                }
+                error(message)
             }
             output
         } finally {

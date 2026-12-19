@@ -1,5 +1,8 @@
 # SPDX-License-Identifier: GPL-2.0-only
-ifeq ($(SUN_TUNER_PLATFORM),sm8850)
+ifeq ($(SUN_TUNER_PLATFORM),sm89xx)
+obj-m := sm8750_stress_qos.o qcom-scmi-ro.o
+CFLAGS_qcom-scmi-ro.o += -DSUNTUNER_SM89XX
+else ifeq ($(SUN_TUNER_PLATFORM),sm8850)
 obj-m := sm8750_stress_qos.o qcom-scmi-ro.o
 CFLAGS_qcom-scmi-ro.o += -DSUNTUNER_SM8850
 else

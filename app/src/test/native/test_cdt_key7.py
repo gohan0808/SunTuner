@@ -595,6 +595,76 @@ class CdtKey7Tests(unittest.TestCase):
         self.restore()
         self.assertEqual(self.dev.read_bytes(), EMPTY)
 
+    def test_sm8950_hongkong_empty_v5_requires_matching_xbl_config_template(self):
+        """Verified Xiaomi 18 Pro (hongkong, SM8950) v5 PlatformInfo 05 08 01 01 00 00 00."""
+        sm8950_v5 = bytes.fromhex("05 08 01 01 00 00 00")
+        platform = self.dev.parent / "soc0_sm8950"
+        platform.mkdir()
+        (platform / "hw_platform").write_text("MTP\n")
+        (platform / "platform_version").write_text(str((1 << 16) | 1) + "\n")
+        (platform / "platform_subtype_id").write_text("0\n")
+        for soc in ("SM8950", "SM8950P"):
+            with self.subTest(soc=soc):
+                self.dev.write_bytes(EMPTY)
+                self.backup.unlink(missing_ok=True)
+                self.firmware.unlink(missing_ok=True)
+                self.platform_env.update(CDT_TEST_PLATFORM_ROOT=str(platform), CDT_TEST_SOC_MODEL=soc)
+
+                # Must refuse without active xbl_config template
+                self.assertEqual(self.status()["CDT_LAYOUT_CHECK"], "unavailable")
+                self.assertIn("CDT_ERR=layout_unconfirmed:unavailable",
+                              self.call("enable", self.dev, self.backup, success=False))
+                self.assertEqual(self.dev.read_bytes(), EMPTY)
+
+                # Confirm with real hongkong xbl_config PlatformInfo bytes
+                template = platform_dtb(sm8950_v5)
+                self.write_firmware(template, template)
+                status = self.status()
+                self.assertEqual(status["BOOT_PLATFORM_INFO"], "5,8,1,1,0,0")
+                self.assertEqual(status["CDT_LAYOUT"], "v4_v5_7")
+                self.assertEqual(status["CDT_LAYOUT_SOURCE"], "active_xbl_config")
+                self.assertEqual(status["CDT_LAYOUT_CHECK"], "confirmed")
+                self.assertEqual(status["CDT_LAYOUT_CAN_ENABLE"], "1")
+                self.assertIn("CDT_ACTION=enabled_verified", self.call("enable", self.dev, self.backup))
+                self.assert_enabled(cdt_image(bytes.fromhex("05 08 01 01 00 00 01 07 01")), "v4_v5_7")
+                self.restore()
+                self.assertEqual(self.dev.read_bytes(), EMPTY)
+
+    def test_sm8975_madrid_empty_v6_requires_matching_xbl_config_template(self):
+        """Verified Xiaomi 18 Pro Max (madrid, SM8975) v6 PlatformInfo 06 08 01 00 00 00 00 00 00 00."""
+        platform = self.dev.parent / "soc0_sm8975"
+        platform.mkdir()
+        (platform / "hw_platform").write_text("MTP\n")
+        (platform / "platform_version").write_text(str(1 << 16) + "\n")
+        (platform / "platform_subtype_id").write_text("0\n")
+        for soc in ("SM8975", "SM8975P"):
+            with self.subTest(soc=soc):
+                self.dev.write_bytes(EMPTY)
+                self.backup.unlink(missing_ok=True)
+                self.firmware.unlink(missing_ok=True)
+                self.platform_env.update(CDT_TEST_PLATFORM_ROOT=str(platform), CDT_TEST_SOC_MODEL=soc)
+
+                # Must refuse when template is missing or mismatched
+                self.write_firmware(platform_dtb(V6_QRD))
+                self.assertEqual(self.status()["CDT_LAYOUT_CHECK"], "no_match")
+                self.assertIn("CDT_ERR=layout_unconfirmed:no_match",
+                              self.call("enable", self.dev, self.backup, success=False))
+                self.assertEqual(self.dev.read_bytes(), EMPTY)
+
+                # Confirm with real madrid xbl_config PlatformInfo bytes
+                template = platform_dtb(V6_MTP)
+                self.write_firmware(template, template)
+                status = self.status()
+                self.assertEqual(status["BOOT_PLATFORM_INFO"], "6,8,1,0,0,0")
+                self.assertEqual(status["CDT_LAYOUT"], "v6_10")
+                self.assertEqual(status["CDT_LAYOUT_SOURCE"], "active_xbl_config")
+                self.assertEqual(status["CDT_LAYOUT_CHECK"], "confirmed")
+                self.assertEqual(status["CDT_LAYOUT_CAN_ENABLE"], "1")
+                self.assertIn("CDT_ACTION=enabled_verified", self.call("enable", self.dev, self.backup))
+                self.assert_enabled(cdt_image(bytes.fromhex("06 08 01 00 00 00 00 00 00 01 07 01")), "v6_10")
+                self.restore()
+                self.assertEqual(self.dev.read_bytes(), EMPTY)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

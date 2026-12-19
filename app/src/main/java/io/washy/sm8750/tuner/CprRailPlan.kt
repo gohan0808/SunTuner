@@ -9,19 +9,27 @@ internal enum class RailCategory {
 internal enum class RailKey7State {
     STOCK,
     PENDING_REBOOT,
+    UNCONFIRMED,
     ACTIVE,
 }
 
 internal fun resolveRailKey7State(
     plan: DevicePlan?,
     partition: CdtPartition?,
-): RailKey7State = when {
-    plan?.cdtPendingReboot == true || partition?.pendingReboot == true -> RailKey7State.PENDING_REBOOT
-    plan?.cdtDisk == "slt_enabled" ->
-        if (plan.bootCdt == "not_found") RailKey7State.PENDING_REBOOT
-        else RailKey7State.ACTIVE
-    partition?.disk == "slt_enabled" -> RailKey7State.ACTIVE
-    else -> RailKey7State.STOCK
+): RailKey7State {
+    if (plan?.cdtPendingReboot == true || partition?.pendingReboot == true) return RailKey7State.PENDING_REBOOT
+    if (plan != null && partition != null &&
+        (plan.bootId != partition.bootId || plan.cdtDisk != partition.disk)
+    ) return RailKey7State.UNCONFIRMED
+    return when (partition?.disk ?: plan?.cdtDisk) {
+        "stock", "empty" -> RailKey7State.STOCK
+        "slt_enabled" -> when {
+            plan?.bootCdt == "not_found" || partition?.bootCdt == "not_found" -> RailKey7State.PENDING_REBOOT
+            plan?.bootCdt == "applied" || partition?.bootCdt == "applied" -> RailKey7State.ACTIVE
+            else -> RailKey7State.UNCONFIRMED
+        }
+        else -> RailKey7State.UNCONFIRMED
+    }
 }
 
 internal data class CprCornerLevel(
@@ -110,11 +118,25 @@ internal fun descriptorForRail(id: Int, rawName: String): RailDescriptor = when 
         meaningRes = R.string.rail_gfx_meaning,
     )
     0x10a -> RailDescriptor(
-        code = "GMXC",
+        code = if (rawName.equals("MXG", ignoreCase = true)) "MXG" else "GMXC",
         category = RailCategory.GPU,
         titleRes = R.string.rail_gmxc_title,
         shortMeaningRes = R.string.rail_gmxc_short,
         meaningRes = R.string.rail_gmxc_meaning,
+    )
+    0x112 -> RailDescriptor(
+        code = "BX",
+        category = RailCategory.MEMORY_BUS,
+        titleRes = R.string.rail_bx_title,
+        shortMeaningRes = R.string.rail_bx_short,
+        meaningRes = R.string.rail_bx_meaning,
+    )
+    0x10b -> RailDescriptor(
+        code = "DISP",
+        category = RailCategory.MEDIA_AI,
+        titleRes = R.string.rail_disp_title,
+        shortMeaningRes = R.string.rail_disp_short,
+        meaningRes = R.string.rail_disp_meaning,
     )
     0x101 -> RailDescriptor(
         code = "CX",
@@ -224,11 +246,16 @@ internal fun cornerTag(level: CprCornerLevel): String = cornerTag(level.cornerId
 internal fun cornerTag(cornerId: Int, vlvl: Int = pakalaCornerToVlvl(cornerId)): String = when (vlvl) {
     16 -> "RET"
     48 -> "MinSVS"
+    49 -> "MinSVS D3"
     50 -> "MinSVS D2"
     51 -> "MinSVS D1.5"
     52 -> "MinSVS D1"
+    53 -> "LowSVS D4"
     54 -> "LowSVS D3"
+    55 -> "LowSVS D2.5"
     56 -> "LowSVS D2"
+    58 -> "LowSVS D1.5"
+    59 -> "LowSVS D1.2"
     60 -> "LowSVS D1"
     64 -> "LowSVS"
     72 -> "LowSVS L0"
@@ -237,19 +264,32 @@ internal fun cornerTag(cornerId: Int, vlvl: Int = pakalaCornerToVlvl(cornerId)):
     96 -> "LowSVS L2"
     128 -> "SVS"
     144 -> "SVS L0"
+    145 -> "SVS L0.2"
+    146 -> "SVS L0.5"
     192 -> "SVS L1"
     224 -> "SVS L2"
+    225 -> "SVS L2.5"
     256 -> "NOM"
     288 -> "NOM L0"
+    289 -> "NOM L0.5"
     320 -> "NOM L1"
     336 -> "NOM L2"
+    352 -> "NOM L3"
     384 -> "Turbo"
     400 -> "Turbo L0"
     416 -> "Turbo L1"
+    417 -> "Turbo L1.2"
+    418 -> "Turbo L1.5"
+    419 -> "Turbo L1.7"
     432 -> "Turbo L2"
     448 -> "Turbo L3"
+    449 -> "Turbo L3.2"
+    450 -> "Turbo L3.5"
+    451 -> "Turbo L3.7"
     452 -> "Turbo L4"
     456 -> "Turbo L5"
+    457 -> "Turbo L5.2"
+    458 -> "Turbo L5.5"
     464 -> "Turbo L6"
     480 -> "SuperTurbo"
     else -> "C$cornerId"
@@ -261,13 +301,13 @@ internal fun cornerMeaningRes(level: CprCornerLevel): Int = cornerMeaningRes(lev
 @StringRes
 internal fun cornerMeaningRes(cornerId: Int, vlvl: Int = pakalaCornerToVlvl(cornerId)): Int = when (vlvl) {
     16 -> R.string.corner_ret
-    48, 50, 51, 52 -> R.string.corner_min_svs
-    54, 56, 60, 64, 72, 76, 80, 96 -> R.string.corner_low_svs
-    128, 144 -> R.string.corner_svs
-    192, 224 -> R.string.corner_svs_hi
-    256, 288, 320, 336 -> R.string.corner_nom
-    384, 400, 416, 432 -> R.string.corner_turbo
-    448, 452, 456, 464, 480 -> R.string.corner_peak
+    in 48..52 -> R.string.corner_min_svs
+    in 53..96 -> R.string.corner_low_svs
+    in 128..146 -> R.string.corner_svs
+    in 192..225 -> R.string.corner_svs_hi
+    in 256..352 -> R.string.corner_nom
+    in 384..432 -> R.string.corner_turbo
+    in 448..480 -> R.string.corner_peak
     else -> R.string.corner_generic
 }
 

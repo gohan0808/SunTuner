@@ -2,20 +2,20 @@
 
 [English](README.md)
 
-SunTuner 是一款面向高通旗舰平台（**SM8750 / SM8750P / SM8845 / SM8850 / SM8850P**）的 Android Root 调校与观测工具，支持基于 CDT 的冷启动降压、CPU 与系统电源轨电压计划查看、锁频烤机、兼容性诊断与崩溃日志管理。首个实机验证的机型是 **一加 13（PJZ110，平台代号 `sun`）**。
+SunTuner 是一款面向高通旗舰平台（**SM8750 / SM8750P / SM8845 / SM8850 / SM8850P / SM8950 / SM8950P / SM8975 / SM8975P**）的 Android Root 调校与观测工具，支持基于 CDT 的冷启动降压、CPU 与系统电源轨电压计划查看、锁频烤机、兼容性诊断与崩溃日志管理。首个实机验证的机型是 **一加 13（PJZ110，平台代号 `sun`）**。
 
 ## 主要功能
 
 - **电压计划（CPU 与系统电源轨）**：
-  - 在兼容内核上读取双簇 CPU 的 SCMI 电压计划，提供合并频率–电压曲线图与逐频点明细；刷入前自动保存原厂基线，重启后展示前后对比与降幅。
-  - 在 **SM8750 / SM8750P / SM8845 / SM8850** 上直接从芯片只读熔丝（QFPROM）与活动槽位固件（`xbl` / `xbl_config`）解析 **EBI、GFX、GMXC、CX、MX、MXC、MMCX、NSP1、NSP2、MSS、LCX、LMX** 等系统电源轨的原厂与 Key 7 电压计划，无需提前保存基线。
+  - 在兼容内核上读取多簇 CPU（双簇 6+2 及三簇 3+3+2）的 SCMI 电压计划，提供合并频率–电压曲线图与逐频点明细；刷入前自动保存原厂基线，重启后展示前后对比与降幅。
+  - 在 **SM8750 / SM8750P / SM8845 / SM8850 / SM8950 / SM8975** 上直接从芯片只读熔丝（QFPROM）与活动槽位固件（`xbl` / `xbl_config` 以及 SM8950/SM8975 的 `vplan_mini` / `vplan`）解析 **EBI、GFX、GMXC/MXG、BX、CX、MX、MXC、MMCX、DISP、NSP1、NSP2、MSS、LCX、LMX** 等系统电源轨的原厂与 Key 7 电压计划，无需提前保存基线。
 - **CDT 冷启动降压与安全恢复**：
   - 自动备份原厂 `cdt` 分区，写入 **Platform Key 7 = 1** 并采用绕过页缓存的直接读回校验，支持异常写入回滚恢复以及从备份或外部文件还原原厂分区。
   - 兼容 v5/v6、全零原厂模板及 9 字节紧凑 v6 CDT 布局；在内核启用分区写保护无法直接写入时，保留原厂备份并支持导出本机 CDT 镜像供外部刷入。
 - **锁频与多核烤机**：
   - 支持按簇选核运行 OpenBLAS 负载（`mixed` / `int` / `fp`），支持系统默认、最高频与固定锁频模式（锁频同时请求上下限并回显实际生效范围），在兼容内核上实时显示 PMU 实测主频与 PMIC 回读。
 - **兼容性检测与诊断导出**：
-  - 检测 Root 权限、CDT 分区布局、内核写保护状态（如 `baseband_guard`）与模块支持情况，并可一键导出包含检测日志、活动槽 `uefi` / `xbl` / `xbl_config` 与可读内核配置的诊断压缩包。
+  - 检测 Root 权限、CDT 分区布局、内核写保护状态（如 `baseband_guard`）与模块支持情况，并可一键导出包含检测日志、活动槽 `uefi` / `xbl` / `xbl_config`（以及 SM8950/SM8975 上的 `vplan` / `vplan_mini`）与可读内核配置的诊断压缩包。
 - **崩溃日志管理**：
   - 统一收集、查看、导出与清理 OPlus `critical.log`、`pstore`（`ramoops`）、`last_kmsg` 及系统重启原因，并结合关机记录与 minidump 时效过滤正常重启误报。
 - **界面、多语言与应用内更新**：
@@ -52,6 +52,7 @@ python3 app/src/test/native/run_all.py
 
 # 构建并检查 arm64-v8a Release APK
 ./gradlew :app:assembleRelease :app:lintRelease
+python3 app/src/test/release/test_release.py
 ```
 
 Release APK 需签名后安装；如需构建并存测试版，可附加 `-PsideBySideTest=true`（包名后缀 `.test`）。内核模块与构建说明见 [kernel/README.md](kernel/README.md)，版本更新记录见 [CHANGELOG.md](CHANGELOG.md)。

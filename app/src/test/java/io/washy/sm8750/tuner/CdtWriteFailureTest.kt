@@ -15,6 +15,16 @@ class CdtWriteFailureTest {
     )
 
     @Test
+    fun verifiedWriteWarnsIfStatusReadFailsEvenWithoutScmi() {
+        for (readPlan in listOf(true, false)) {
+            assertEquals(R.string.cdt_verified_status_missing, verifiedCdtReportWarning(null, readPlan, null))
+        }
+        assertEquals(R.string.cdt_verified_plan_missing, verifiedCdtReportWarning(stockPartition, true, null))
+        assertNull(verifiedCdtReportWarning(stockPartition.copy(standalone = true), true, null))
+        assertNull(verifiedCdtReportWarning(stockPartition, false, null))
+    }
+
+    @Test
     fun enableBlockedByBasebandGuardOffersBuiltCdtExport() {
         val output = """
             CDT_OPERATION_BEGIN

@@ -19,6 +19,7 @@ def main():
         run(["sh", "-n", sh_script])
     for suite in [
         TEST_DIR / "test_cdt_key7.py",
+        TEST_DIR / "test_controller.py",
         TEST_DIR / "test_crash_log_filter.py",
         TEST_DIR / "test_cpr_rails_tool.py",
     ]:

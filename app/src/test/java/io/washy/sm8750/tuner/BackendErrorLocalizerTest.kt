@@ -8,6 +8,9 @@ import org.junit.Test
 class BackendErrorLocalizerTest {
     @Test
     fun matchesExactBackendErrors() {
+        assertEquals(R.string.backend_err_unsupported_soc, matchBackendError("当前芯片不支持调校")?.resId)
+        assertEquals(R.string.backend_err_stress_cleanup, matchBackendError("烤机设置恢复失败，请刷新重试")?.resId)
+        assertEquals(R.string.backend_err_qos_parameters, matchBackendError("锁频模块参数校验失败")?.resId)
         val rootRequired = matchBackendError("需要 Root 权限")
         assertNotNull(rootRequired)
         assertEquals(R.string.backend_err_root_required, rootRequired!!.resId)
@@ -36,6 +39,10 @@ class BackendErrorLocalizerTest {
         val cprMissing = matchBackendError("当前 XBL 分区未找到匹配的 CPR 电压表结构")
         assertNotNull(cprMissing)
         assertEquals(R.string.backend_err_cpr_table_not_found, cprMissing!!.resId)
+
+        val vplanCprMissing = matchBackendError("当前 vplan 分区未找到匹配的 CPR 电压表结构")
+        assertNotNull(vplanCprMissing)
+        assertEquals(R.string.backend_err_cpr_vplan_table_not_found, vplanCprMissing!!.resId)
     }
 
     @Test
@@ -63,7 +70,12 @@ class BackendErrorLocalizerTest {
         val layoutMismatch = matchBackendError("policy6 的 CPU 簇布局与 6+2 适配不匹配")
         assertNotNull(layoutMismatch)
         assertEquals(R.string.backend_err_policy_layout_mismatch, layoutMismatch!!.resId)
-        assertEquals(listOf("6"), layoutMismatch.args)
+        assertEquals(listOf("6", "6+2"), layoutMismatch.args)
+
+        val triLayoutMismatch = matchBackendError("policy3 的 CPU 簇布局与 3+3+2 适配不匹配")
+        assertNotNull(triLayoutMismatch)
+        assertEquals(R.string.backend_err_policy_layout_mismatch, triLayoutMismatch!!.resId)
+        assertEquals(listOf("3", "3+3+2"), triLayoutMismatch.args)
 
         val govBusy = matchBackendError("policy6 正被其他程序调频")
         assertNotNull(govBusy)
@@ -79,6 +91,11 @@ class BackendErrorLocalizerTest {
         assertNotNull(xblMissing)
         assertEquals(R.string.backend_err_xbl_partition_not_found, xblMissing!!.resId)
         assertEquals(listOf("xbl_b"), xblMissing.args)
+
+        val vplanMissing = matchBackendError("未找到 vplan_mini_a 分区")
+        assertNotNull(vplanMissing)
+        assertEquals(R.string.backend_err_xbl_partition_not_found, vplanMissing!!.resId)
+        assertEquals(listOf("vplan_mini_a"), vplanMissing.args)
 
         val qfRead = matchBackendError("无法读取 QFPROM 熔丝 (/sys/bus/nvmem/devices)")
         assertNotNull(qfRead)

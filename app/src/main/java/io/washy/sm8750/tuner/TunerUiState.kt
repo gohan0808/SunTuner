@@ -10,18 +10,12 @@ internal enum class RebootPrompt { ENABLED_CDT, RESTORED_CDT }
 
 internal data class CorePreset(@param:StringRes val labelRes: Int, val cores: Set<Int>)
 
-internal val CORE_PRESETS = listOf(
-    CorePreset(R.string.core_preset_all, (0..7).toSet()),
-    CorePreset(R.string.core_preset_big, setOf(6, 7)),
-    CorePreset(R.string.core_preset_little, (0..5).toSet()),
-    CorePreset(R.string.core_preset_cpu6, setOf(6)),
-)
-
 internal val BENCHMARK_DURATIONS_SECONDS = listOf(15, 30, 60)
 
 internal data class ScreenState(
     val plan: DevicePlan? = null,
     val benchmarkDevice: BenchmarkDevice? = null,
+    val defaultTopology: CpuTopology = CpuTopology.DUAL_6_2,
     val cdtPartition: CdtPartition? = null,
     val cdtUncertain: Boolean = false,
     val operation: Operation? = null,
@@ -47,6 +41,18 @@ internal data class ScreenState(
     val fixedFrequencies: Map<Int, Int> = emptyMap(),
     val lastRun: LoadRun? = null,
 ) {
+    val topology: CpuTopology
+        get() = benchmarkDevice?.topology ?: plan?.topology ?: defaultTopology
+
+    fun rejectFixedCandidate(): ScreenState {
+        val device = benchmarkDevice ?: return this
+        if (device.fixedModule != ModuleAvailability.CANDIDATE) return this
+        return copy(
+            benchmarkDevice = device.copy(fixedModule = ModuleAvailability.UNAVAILABLE),
+            frequencyMode = FrequencyMode.SYSTEM,
+        )
+    }
+
     val cdtEnableBootId: String?
         get() = when {
             cdtUncertain -> null
@@ -60,16 +66,25 @@ internal data class ScreenState(
 
     val config: LoadConfig?
         get() {
-            if (frequencyMode == FrequencyMode.FIXED && benchmarkDevice?.fixedSupported == false) return null
+            if (frequencyMode == FrequencyMode.FIXED && benchmarkDevice?.canAttemptFixed == false) return null
             val threadCount = threads.toIntOrNull() ?: return null
-            val domains = cores.map(::domainFor).toSet()
+            val activeTopology = topology
+            val domains = cores.mapNotNull { activeTopology.clusterForCore(it)?.domain }.toSet()
             val targets = if (frequencyMode == FrequencyMode.FIXED) domains.mapNotNull { domain ->
                 val frequencies = benchmarkFrequencies[domain].orEmpty()
                 val selected = fixedFrequencies[domain]?.takeIf { it in frequencies }
                     ?: frequencies.maxOrNull()
                 selected?.let { domain to it }
             }.toMap() else emptyMap()
-            return LoadConfig(cores, threadCount, durationSeconds, frequencyMode, targets, workload).takeIf { it.valid }
+            return LoadConfig(
+                cores = cores,
+                threads = threadCount,
+                seconds = durationSeconds,
+                mode = frequencyMode,
+                targets = targets,
+                workload = workload,
+                topology = activeTopology,
+            ).takeIf { it.valid }
         }
 }
 
@@ -84,4 +99,6 @@ internal data class CprRailUiState(
     val overview: CprRailOverview? = null,
     val loading: Boolean = false,
     val error: String? = null,
-)
+) {
+    fun refreshFailed(message: String) = copy(overview = null, loading = false, error = message)
+}

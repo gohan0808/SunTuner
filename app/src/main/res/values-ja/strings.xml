@@ -149,6 +149,7 @@
     <string name="compat_selinux_disabled">無効</string>
     <string name="compat_no_root_hint">端末名とカーネル情報を保持しました。Root 権限を確認して再試行してください。</string>
     <string name="compat_archive_hint">保存時に有効スロットの uefi、xbl、xbl_config および読み取り可能なカーネル設定を収集します。</string>
+    <string name="compat_archive_hint_vplan">保存時に有効スロットの uefi、xbl、xbl_config、vplan、vplan_mini および読み取り可能なカーネル設定を収集します。</string>
 
     <!-- Stress test & run details -->
     <string name="benchmark_title">負荷テスト</string>
@@ -161,6 +162,7 @@
     <string name="benchmark_freq_mode">周波数</string>
     <string name="freq_mode_system">標準</string>
     <string name="freq_mode_max">最大</string>
+    <string name="freq_mode_fixed_trial">周波数固定を試す</string>
     <string name="freq_mode_fixed">固定</string>
     <string name="benchmark_workload">負荷</string>
     <string name="workload_mixed">INT + FP</string>
@@ -174,6 +176,9 @@
     <string name="core_preset_all">全コア 0–7</string>
     <string name="core_preset_big">大コア 6–7</string>
     <string name="core_preset_little">中/小コア 0–5</string>
+    <string name="core_preset_prime">プライム 6–7</string>
+    <string name="core_preset_mid">中コア 3–5</string>
+    <string name="core_preset_little_tri">小コア 0–2</string>
     <string name="core_preset_cpu6">単コア CPU6</string>
     <string name="benchmark_core_offline_desc">CPU%1$d オフライン</string>
     <string name="benchmark_core_offline">停止</string>
@@ -196,7 +201,7 @@
     <string name="run_target_unlocked">範囲未固定</string>
     <string name="run_target_suffix">目標 %1$s（%2$s）</string>
     <string name="run_freq_range">下限 %1$s · 上限 %2$s</string>
-    <string name="run_cluster_avg">PDP%1$d · 加重平均 %2$s MHz%3$s</string>
+    <string name="run_cluster_avg_named">%1$s · 加重平均 %2$s MHz%3$s</string>
     <string name="run_col_core">コア</string>
     <string name="run_col_clock">MHz</string>
     <string name="run_col_busy">稼働</string>
@@ -260,6 +265,9 @@
     <string name="cdt_recovered_previous">操作前の CDT を復元・検証しました。</string>
     <string name="cdt_recovered_target">前回操作の目標 CDT を確認・検証しました。</string>
     <string name="cdt_recovered_plan_failed">%1$s 電圧プランの読み取りに失敗しました。後ほど更新してください。</string>
+    <string name="backend_err_unsupported_soc">このチップは調整に対応していません。互換性の診断は可能です。</string>
+    <string name="backend_err_stress_cleanup">負荷テスト前の CPU 設定を復元できませんでした。再度テストする前に更新してください。</string>
+    <string name="cdt_verified_status_missing">CDT の検証は完了しましたが、パーティションの状態を読み取れませんでした。再起動前に更新して状態を確認してください。</string>
     <string name="cdt_verified_plan_missing">CDT の検証は完了しましたが、電圧プランの読み取りに失敗しました。後ほど更新してください。</string>
     <string name="cdt_unchanged_with_detail">CDT は変更されていません。\n%1$s</string>
     <string name="cdt_write_not_started">書き込みは開始されていません。</string>
@@ -301,7 +309,7 @@
     <string name="error_policy_freq_invalid">policy%1$d のシステム周波数テーブルが無効です</string>
     <string name="error_scmi_plan_missing">SCMI プランが欠落しています</string>
     <string name="error_scmi_plan_incomplete">SCMI プランが不完全です</string>
-    <string name="error_sm8850_model_invalid">SM8850 SCMI 電圧モデルの検証に失敗しました</string>
+    <string name="error_scmi_model_invalid">%1$s SCMI 電圧モデルの検証に失敗しました</string>
     <string name="error_scmi_read_incomplete">SCMI 読み取りが完了しませんでした</string>
     <string name="error_load_incomplete">負荷テストのサンプリングが完了しませんでした</string>
     <string name="error_load_duration_invalid">負荷テスト時間が無効です</string>
@@ -325,6 +333,7 @@
     <string name="backend_err_scmi_not_bound">SCMI PERF 読み取りモジュールがバインドされていません</string>
     <string name="backend_err_module_load_failed">%1$s の読み込みに失敗しました（カーネル %2$s）</string>
     <string name="backend_err_module_busy">モジュール %1$s は他のプロセスが使用中です</string>
+    <string name="backend_err_qos_parameters">周波数固定モジュールのパラメータを確認できなかったため、テストを開始しませんでした。</string>
     <string name="backend_err_missing_qos_module">このカーネルに対応する周波数固定モジュールがありません</string>
     <string name="backend_err_qos_module_busy">周波数固定モジュールは他のタスクが使用中です</string>
     <string name="backend_err_cdt_not_found">CDT パーティションが見つかりません</string>
@@ -352,7 +361,7 @@
     <string name="backend_err_scmi_freq_mismatch">システム周波数が SCMI プランと一致しません</string>
     <string name="backend_err_policy_no_perf">policy%1$s に performance ガバナーがありません</string>
     <string name="backend_err_policy_unsupported_freq">policy%1$s は %2$s kHz に非対応です</string>
-    <string name="backend_err_policy_layout_mismatch">policy%1$s の CPU クラスタ構成が 6+2 と一致しません</string>
+    <string name="backend_err_policy_layout_mismatch">policy%1$s の CPU クラスタ構成が %2$s と一致しません</string>
     <string name="backend_err_slot_changed">有効スロットが変更されました。再チェックしてください</string>
     <string name="backend_err_no_config_gz">カーネルが読み取り可能な /proc/config.gz を提供していません</string>
     <string name="backend_err_scmi_before_cdt_failed">SCMI プランの読み取りに失敗したため、CDT 書き込みを開始していません</string>
@@ -369,6 +378,7 @@
     <string name="backend_err_cpr_tool_missing">電源レール解析バイナリが見つかりません</string>
     <string name="backend_err_qfprom_not_found">読み取り可能な QFPROM ヒューズノードが見つかりません</string>
     <string name="backend_err_cpr_table_not_found">現在の XBL パーティションに一致する CPR 電圧テーブルが見つかりません</string>
+    <string name="backend_err_cpr_vplan_table_not_found">現在の vplan パーティションに一致する CPR 電圧テーブルが見つかりません</string>
     <string name="backend_err_cpr_empty_result">有効な電源レール電圧テーブルを算出できませんでした</string>
     <string name="backend_err_xbl_partition_not_found">%1$s パーティションが見つかりません</string>
     <string name="backend_err_qfprom_read_failed">QFPROM ヒューズを読み取れません（%1$s）</string>
@@ -402,6 +412,10 @@
     <string name="rail_gfx_meaning">Adreno GPU シェーダコアへ給電し、ゲームや描画時の消費電力と発熱を左右します。</string>
     <string name="rail_gmxc_title">GPU メモリ</string>
     <string name="rail_gmxc_meaning">GPU 内部キャッシュと SRAM アレイへ給電します。</string>
+    <string name="rail_bx_title">システムバックボーン</string>
+    <string name="rail_bx_meaning">SoC 高速インターコネクトとメモリブリッジへ給電し、GPU メモリレールと連動制約されます。</string>
+    <string name="rail_disp_title">ディスプレイ専用コア</string>
+    <string name="rail_disp_meaning">独立したディスプレイサブシステムコアとパネル出力パイプラインへ給電します。</string>
     <string name="rail_cx_title">SoC デジタルコア</string>
     <string name="rail_cx_meaning">SoC 共通デジタルロジック、インターコネクト、周辺コントローラへ給電します。</string>
     <string name="rail_mx_title">SoC メモリアレイ</string>
@@ -433,9 +447,13 @@
     <string name="corner_generic">動作段</string>
     <string name="voltage_more_desc">その他の操作</string>
     <string name="voltage_cluster_little">小コアクラスタ</string>
+    <string name="voltage_cluster_mid">中コアクラスタ</string>
     <string name="voltage_cluster_big">大コアクラスタ</string>
+    <string name="voltage_cluster_prime">プライムクラスタ</string>
     <string name="voltage_cluster_short_little">小コア</string>
+    <string name="voltage_cluster_short_mid">中コア</string>
     <string name="voltage_cluster_short_big">大コア</string>
+    <string name="voltage_cluster_short_prime">プライム</string>
     <string name="voltage_cluster_generic">クラスタ %1$d</string>
     <string name="voltage_section_clusters">コア電圧明細</string>
     <string name="voltage_cluster_meta">%1$s–%2$s GHz · %3$d 段</string>
@@ -448,6 +466,7 @@
     <string name="rails_pill_pending">書込済 · 要再起動</string>
     <string name="rails_pill_active">有効 · %1$d/%2$d 系統</string>
     <string name="rails_sheet_state_stock">純正</string>
+    <string name="rails_state_unconfirmed">適用状況を確認できません</string>
     <string name="rails_sheet_state_pending">再起動後に有効</string>
     <string name="rails_sheet_state_active">有効</string>
     <string name="rails_sheet_meta_with_state">%1$s · %2$d 段 · %3$s · %4$s</string>
@@ -457,6 +476,8 @@
     <string name="rail_ebi_short">DDR メモリコントローラ・PHY</string>
     <string name="rail_gfx_short">Adreno GPU シェーダコア</string>
     <string name="rail_gmxc_short">GPU 内部キャッシュ・SRAM</string>
+    <string name="rail_bx_short">SoC 高速ファブリック・メモリブリッジ</string>
+    <string name="rail_disp_short">ディスプレイパイプライン・パネル出力</string>
     <string name="rail_cx_short">SoC 共通ロジック・バス</string>
     <string name="rail_mx_short">SoC 内部 SRAM アレイ</string>
     <string name="rail_mxc_short">独立キャッシュ・メモリコア</string>

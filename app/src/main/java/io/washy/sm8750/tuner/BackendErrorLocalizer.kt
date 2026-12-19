@@ -9,6 +9,8 @@ internal data class LocalizedBackendError(
 )
 
 private val ExactBackendErrors = mapOf(
+    "当前芯片不支持调校" to R.string.backend_err_unsupported_soc,
+    "烤机设置恢复失败，请刷新重试" to R.string.backend_err_stress_cleanup,
     "需要 Root 权限" to R.string.backend_err_root_required,
     "管理设备崩溃日志需要 Root 授权" to R.string.backend_err_crash_root_required,
     "有另一个降压或烤机任务正在运行" to R.string.backend_err_task_busy,
@@ -19,6 +21,7 @@ private val ExactBackendErrors = mapOf(
     "缺少对应内核的 SCMI 电压读表模块" to R.string.backend_err_missing_scmi_module,
     "SCMI 读表模块正在被其他程序使用" to R.string.backend_err_scmi_module_busy,
     "SCMI PERF 读表模块未绑定" to R.string.backend_err_scmi_not_bound,
+    "锁频模块参数校验失败" to R.string.backend_err_qos_parameters,
     "当前内核缺少匹配的锁频模块" to R.string.backend_err_missing_qos_module,
     "已有其他任务正在使用锁频模块" to R.string.backend_err_qos_module_busy,
     "未找到 /dev/block/by-name/cdt 分区" to R.string.backend_err_cdt_not_found,
@@ -64,6 +67,7 @@ private val ExactBackendErrors = mapOf(
     "未找到可读的 QFPROM 熔丝节点" to R.string.backend_err_qfprom_not_found,
     "未找到可读的 QFPROM12 熔丝节点" to R.string.backend_err_qfprom_not_found,
     "当前 XBL 分区未找到匹配的 CPR 电压表结构" to R.string.backend_err_cpr_table_not_found,
+    "当前 vplan 分区未找到匹配的 CPR 电压表结构" to R.string.backend_err_cpr_vplan_table_not_found,
     "未计算出任何有效电源轨电压表" to R.string.backend_err_cpr_empty_result,
 )
 
@@ -75,9 +79,9 @@ private val PolicyGovernorSwitchPattern = Regex("""^无法切换 policy(\d+) 的
 private val PolicyGovernorNotPerfPattern = Regex("""^policy(\d+) 未进入 performance 模式$""")
 private val PolicyFreqReadFailedPattern = Regex("""^无法读取 policy(\d+) 频点表$""")
 private val PolicyUnsupportedFreqPattern = Regex("""^policy(\d+) 不支持 (\d+) kHz$""")
-private val PolicyLayoutMismatchPattern = Regex("""^policy(\d+) 的 CPU 簇布局与 6\+2 适配不匹配$""")
+private val PolicyLayoutMismatchPattern = Regex("""^policy(\d+) 的 CPU 簇布局与 ([0-9+]+) 适配不匹配$""")
 private val DeleteRefusedPattern = Regex("""^系统拒绝删除 (.+)$""")
-private val XblPartitionMissingPattern = Regex("""^未找到 (xbl\S*) 分区$""")
+private val XblPartitionMissingPattern = Regex("""^未找到 ((?:xbl|vplan)\S*) 分区$""")
 private val QfpromReadFailedPattern = Regex("""^无法读取 QFPROM 熔丝 \((.+)\)$""")
 private val XblReadFailedPattern = Regex("""^无法读取 XBL 分区 \((.+)\)$""")
 
@@ -109,7 +113,7 @@ internal fun matchBackendError(line: String): LocalizedBackendError? {
         return LocalizedBackendError(R.string.backend_err_policy_unsupported_freq, listOf(m.groupValues[1], m.groupValues[2]))
     }
     PolicyLayoutMismatchPattern.matchEntire(trimmed)?.let { m ->
-        return LocalizedBackendError(R.string.backend_err_policy_layout_mismatch, listOf(m.groupValues[1]))
+        return LocalizedBackendError(R.string.backend_err_policy_layout_mismatch, listOf(m.groupValues[1], m.groupValues[2]))
     }
     DeleteRefusedPattern.matchEntire(trimmed)?.let { m ->
         return LocalizedBackendError(R.string.backend_err_delete_refused, listOf(m.groupValues[1]))

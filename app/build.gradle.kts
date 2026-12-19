@@ -14,8 +14,8 @@ android {
         applicationId = "io.washy.sm8750.tuner"
         minSdk = 30
         targetSdk = 36
-        versionCode = providers.gradleProperty("releaseVersionCode").orElse("24").get().toInt()
-        versionName = providers.gradleProperty("releaseVersionName").orElse("0.6.1beta").get()
+        versionCode = providers.gradleProperty("releaseVersionCode").orElse("25").get().toInt()
+        versionName = providers.gradleProperty("releaseVersionName").orElse("0.6.2beta").get()
     }
 
     buildTypes {
@@ -75,10 +75,22 @@ val backendModules = listOf(
     "sm8850/android16-5-4k/stress-qos.ko",
     "sm8850/android16-6-4k/qcom-scmi-ro.ko",
     "sm8850/android16-6-4k/stress-qos.ko",
+    "sm89xx/android17-5-4k/qcom-scmi-ro.ko",
+    "sm89xx/android17-5-4k/stress-qos.ko",
 )
 val generateBackend by tasks.registering(Sync::class) {
-    from(kernelPrebuilts) { include(backendModules) }
-    into(generatedAssets.map { it.dir("backend/modules") })
+    // Own the complete generated asset tree so Sync also removes legacy flat modules.
+    into(generatedAssets)
+    // Gradle ignores files added to output directories between builds.
+    val expected = backendModules.map { "backend/modules/$it" }.toSet()
+    outputs.upToDateWhen {
+        val root = generatedAssets.get().asFile
+        root.walkTopDown().none { it.isFile && it.relativeTo(root).invariantSeparatorsPath !in expected }
+    }
+    from(kernelPrebuilts) {
+        include(backendModules)
+        into("backend/modules")
+    }
     doFirst {
         backendModules.forEach { path ->
             val module = kernelPrebuilts.resolve(path)

@@ -149,6 +149,7 @@
     <string name="compat_selinux_disabled">비활성화</string>
     <string name="compat_no_root_hint">모델명과 커널 정보만 수집되었습니다. Root 권한을 확인하고 다시 시도하세요.</string>
     <string name="compat_archive_hint">저장 시 활성 슬롯의 uefi, xbl, xbl_config 및 읽기 가능한 커널 설정을 수집합니다.</string>
+    <string name="compat_archive_hint_vplan">저장 시 활성 슬롯의 uefi, xbl, xbl_config, vplan, vplan_mini 및 읽기 가능한 커널 설정을 수집합니다.</string>
 
     <!-- Stress test & run details -->
     <string name="benchmark_title">부하 테스트</string>
@@ -161,6 +162,7 @@
     <string name="benchmark_freq_mode">클럭</string>
     <string name="freq_mode_system">시스템</string>
     <string name="freq_mode_max">최대</string>
+    <string name="freq_mode_fixed_trial">주파수 고정 시도</string>
     <string name="freq_mode_fixed">고정</string>
     <string name="benchmark_workload">부하</string>
     <string name="workload_mixed">INT + FP</string>
@@ -174,6 +176,9 @@
     <string name="core_preset_all">전체 코어 0–7</string>
     <string name="core_preset_big">빅 코어 6–7</string>
     <string name="core_preset_little">미들/리틀 0–5</string>
+    <string name="core_preset_prime">프라임 6–7</string>
+    <string name="core_preset_mid">미들 3–5</string>
+    <string name="core_preset_little_tri">리틀 0–2</string>
     <string name="core_preset_cpu6">단일 CPU6</string>
     <string name="benchmark_core_offline_desc">CPU%1$d 오프라인</string>
     <string name="benchmark_core_offline">꺼짐</string>
@@ -196,7 +201,7 @@
     <string name="run_target_unlocked">범위 미고정</string>
     <string name="run_target_suffix">목표 %1$s(%2$s)</string>
     <string name="run_freq_range">하한 %1$s · 상한 %2$s</string>
-    <string name="run_cluster_avg">PDP%1$d · 가중 평균 %2$s MHz%3$s</string>
+    <string name="run_cluster_avg_named">%1$s · 가중 평균 %2$s MHz%3$s</string>
     <string name="run_col_core">코어</string>
     <string name="run_col_clock">MHz</string>
     <string name="run_col_busy">사용률</string>
@@ -260,6 +265,9 @@
     <string name="cdt_recovered_previous">작업 전 CDT를 복구하고 검증했습니다.</string>
     <string name="cdt_recovered_target">이전 작업의 대상 CDT를 확인하고 검증했습니다.</string>
     <string name="cdt_recovered_plan_failed">%1$s 전압 플랜 읽기에 실패했습니다. 나중에 새로고침하세요.</string>
+    <string name="backend_err_unsupported_soc">이 칩은 튜닝을 지원하지 않습니다. 호환성 검사는 가능합니다.</string>
+    <string name="backend_err_stress_cleanup">부하 테스트 전의 CPU 설정을 복원하지 못했습니다. 다음 테스트 전에 새로고침하여 다시 시도하세요.</string>
+    <string name="cdt_verified_status_missing">CDT 검증은 완료했지만 파티션 상태를 읽지 못했습니다. 재부팅 전에 새로고침하여 상태를 확인하세요.</string>
     <string name="cdt_verified_plan_missing">CDT 검증은 완료되었으나 전압 플랜 읽기에 실패했습니다. 나중에 새로고침하세요.</string>
     <string name="cdt_unchanged_with_detail">CDT가 변경되지 않았습니다.\n%1$s</string>
     <string name="cdt_write_not_started">쓰기가 시작되지 않았습니다.</string>
@@ -301,7 +309,7 @@
     <string name="error_policy_freq_invalid">policy%1$d 시스템 주파수 테이블이 유효하지 않습니다</string>
     <string name="error_scmi_plan_missing">SCMI 플랜이 없습니다</string>
     <string name="error_scmi_plan_incomplete">SCMI 플랜이 불완전합니다</string>
-    <string name="error_sm8850_model_invalid">SM8850 SCMI 전압 모델 검증 실패</string>
+    <string name="error_scmi_model_invalid">%1$s SCMI 전압 모델 검증 실패</string>
     <string name="error_scmi_read_incomplete">SCMI 읽기가 완료되지 않았습니다</string>
     <string name="error_load_incomplete">부하 테스트 샘플링이 정상 종료되지 않았습니다</string>
     <string name="error_load_duration_invalid">부하 테스트 시간이 유효하지 않습니다</string>
@@ -325,6 +333,7 @@
     <string name="backend_err_scmi_not_bound">SCMI PERF 읽기 모듈이 바인딩되지 않았습니다</string>
     <string name="backend_err_module_load_failed">%1$s 로드 실패(커널 %2$s)</string>
     <string name="backend_err_module_busy">모듈 %1$s이(가) 다른 프로세스에서 사용 중입니다</string>
+    <string name="backend_err_qos_parameters">주파수 고정 모듈의 매개변수를 확인할 수 없어 테스트를 시작하지 않았습니다.</string>
     <string name="backend_err_missing_qos_module">현재 커널에 맞는 클럭 고정 모듈이 없습니다</string>
     <string name="backend_err_qos_module_busy">클럭 고정 모듈이 다른 작업에서 사용 중입니다</string>
     <string name="backend_err_cdt_not_found">CDT 파티션을 찾을 수 없습니다</string>
@@ -352,7 +361,7 @@
     <string name="backend_err_scmi_freq_mismatch">시스템 주파수가 SCMI 플랜과 일치하지 않습니다</string>
     <string name="backend_err_policy_no_perf">policy%1$s에 performance 거버너가 없습니다</string>
     <string name="backend_err_policy_unsupported_freq">policy%1$s은(는) %2$s kHz를 지원하지 않습니다</string>
-    <string name="backend_err_policy_layout_mismatch">policy%1$s CPU 클러스터 구성이 6+2와 일치하지 않습니다</string>
+    <string name="backend_err_policy_layout_mismatch">policy%1$s CPU 클러스터 구성이 %2$s와 일치하지 않습니다</string>
     <string name="backend_err_slot_changed">활성 슬롯이 변경되었습니다. 다시 검사하세요</string>
     <string name="backend_err_no_config_gz">커널에서 읽을 수 있는 /proc/config.gz를 제공하지 않습니다</string>
     <string name="backend_err_scmi_before_cdt_failed">SCMI 플랜 읽기에 실패하여 CDT 쓰기를 시작하지 않았습니다</string>
@@ -369,6 +378,7 @@
     <string name="backend_err_cpr_tool_missing">전원 레일 분석 도구가 없습니다</string>
     <string name="backend_err_qfprom_not_found">읽을 수 있는 QFPROM 퓨즈 노드를 찾을 수 없습니다</string>
     <string name="backend_err_cpr_table_not_found">현재 XBL 파티션에서 일치하는 CPR 전압 테이블을 찾을 수 없습니다</string>
+    <string name="backend_err_cpr_vplan_table_not_found">현재 vplan 파티션에서 일치하는 CPR 전압 테이블을 찾을 수 없습니다</string>
     <string name="backend_err_cpr_empty_result">유효한 전원 레일 전압 테이블을 계산하지 못했습니다</string>
     <string name="backend_err_xbl_partition_not_found">%1$s 파티션을 찾을 수 없습니다</string>
     <string name="backend_err_qfprom_read_failed">QFPROM 퓨즈를 읽을 수 없습니다(%1$s)</string>
@@ -402,6 +412,10 @@
     <string name="rail_gfx_meaning">Adreno GPU 셰이더 코어에 전력을 공급하며 게임·그래픽 소비전력과 발열을 결정합니다.</string>
     <string name="rail_gmxc_title">GPU 메모리</string>
     <string name="rail_gmxc_meaning">GPU 내부 캐시와 SRAM 어레이에 전력을 공급합니다.</string>
+    <string name="rail_bx_title">시스템 백본</string>
+    <string name="rail_bx_meaning">SoC 고속 인터커넥트와 메모리 브리지에 전력을 공급하며 GPU 메모리 레일과 연동 제약됩니다.</string>
+    <string name="rail_disp_title">디스플레이 전용 코어</string>
+    <string name="rail_disp_meaning">독립 디스플레이 서브시스템 코어와 패널 출력 파이프라인에 전력을 공급합니다.</string>
     <string name="rail_cx_title">SoC 디지털 코어</string>
     <string name="rail_cx_meaning">SoC 공용 디지털 로직, 인터커넥트, 주변 컨트롤러에 전력을 공급합니다.</string>
     <string name="rail_mx_title">SoC 메모리 어레이</string>
@@ -433,9 +447,13 @@
     <string name="corner_generic">동작 단계</string>
     <string name="voltage_more_desc">추가 옵션</string>
     <string name="voltage_cluster_little">리틀 클러스터</string>
+    <string name="voltage_cluster_mid">미들 클러스터</string>
     <string name="voltage_cluster_big">빅 클러스터</string>
+    <string name="voltage_cluster_prime">프라임 클러스터</string>
     <string name="voltage_cluster_short_little">리틀</string>
+    <string name="voltage_cluster_short_mid">미들</string>
     <string name="voltage_cluster_short_big">빅</string>
+    <string name="voltage_cluster_short_prime">프라임</string>
     <string name="voltage_cluster_generic">클러스터 %1$d</string>
     <string name="voltage_section_clusters">코어 전압 상세</string>
     <string name="voltage_cluster_meta">%1$s–%2$s GHz · %3$d단계</string>
@@ -448,6 +466,7 @@
     <string name="rails_pill_pending">기록됨 · 재부팅 필요</string>
     <string name="rails_pill_active">적용됨 · %1$d/%2$d 레일</string>
     <string name="rails_sheet_state_stock">순정</string>
+    <string name="rails_state_unconfirmed">적용 여부 확인 불가</string>
     <string name="rails_sheet_state_pending">재부팅 후 적용</string>
     <string name="rails_sheet_state_active">적용됨</string>
     <string name="rails_sheet_meta_with_state">%1$s · %2$d단계 · %3$s · %4$s</string>
@@ -457,6 +476,8 @@
     <string name="rail_ebi_short">DDR 메모리 컨트롤러 및 PHY</string>
     <string name="rail_gfx_short">Adreno GPU 셰이더 코어</string>
     <string name="rail_gmxc_short">GPU 내부 캐시 및 SRAM</string>
+    <string name="rail_bx_short">고속 SoC 패브릭 및 메모리 브리지</string>
+    <string name="rail_disp_short">디스플레이 파이프라인 및 패널 출력</string>
     <string name="rail_cx_short">SoC 디지털 로직 및 버스</string>
     <string name="rail_mx_short">SoC 내부 SRAM 어레이</string>
     <string name="rail_mxc_short">독립 캐시 및 메모리 코어</string>

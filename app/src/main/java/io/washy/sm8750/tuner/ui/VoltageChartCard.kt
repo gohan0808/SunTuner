@@ -28,6 +28,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
+import io.washy.sm8750.tuner.ClusterRole
 import io.washy.sm8750.tuner.Level
 import io.washy.sm8750.tuner.R
 
@@ -35,8 +36,11 @@ private data class VoltagePoint(val khz: Int, val mv: Int)
 private data class VoltageTrace(val domain: Int, val original: Boolean, val points: List<VoltagePoint>)
 
 @Composable
-internal fun voltageClusterColor(domain: Int): Color =
-    if (domain == 0) MaterialTheme.colorScheme.primary else TunerThemeTokens.extended.warning
+internal fun voltageClusterColor(role: ClusterRole): Color = when (role) {
+    ClusterRole.LITTLE -> MaterialTheme.colorScheme.primary
+    ClusterRole.MID -> TunerThemeTokens.extended.info
+    ClusterRole.BIG, ClusterRole.PRIME -> TunerThemeTokens.extended.warning
+}
 
 @Composable
 internal fun VoltageChartCard(
@@ -58,7 +62,7 @@ internal fun VoltageChartCard(
     if (traces.isEmpty()) return
 
     val chartBackground = MaterialTheme.colorScheme.surfaceContainer
-    val colors = tables.associate { it.domain to voltageClusterColor(it.domain) }
+    val colors = tables.associate { it.domain to voltageClusterColor(it.role) }
     val traceColors = traces.associateWith { trace ->
         val tint = colors.getValue(trace.domain)
         if (trace.original) lerp(tint, chartBackground, 0.35f) else tint
@@ -94,7 +98,7 @@ internal fun VoltageChartCard(
             ) {
                 for (table in tables) {
                     ChartLegend(
-                        label = clusterShortLabel(table.domain),
+                        label = clusterShortLabel(table.cluster, table.domain),
                         tint = colors.getValue(table.domain),
                         dashed = false,
                     )

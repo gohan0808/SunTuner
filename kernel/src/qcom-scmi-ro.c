@@ -11,13 +11,19 @@
 #include <linux/scmi_protocol.h>
 #include <linux/slab.h>
 #include <linux/sysfs.h>
+#include <linux/version.h>
 
 #include "protocols.h"
 
+#ifdef SUNTUNER_SM89XX
+#define PLAN_MAX_DOMAINS 8U
+#define PLAN_STATES 128U
+#define PLAN_SNAPSHOT_CAPACITY (16U * 1024U)
+#elif defined(SUNTUNER_SM8850)
 #define PLAN_DOMAINS 2U
-#ifdef SUNTUNER_SM8850
 #define PLAN_STATES 128U
 #else
+#define PLAN_DOMAINS 2U
 #define PLAN_STATES 16U
 #endif
 #define PLAN_RECORD_SIZE 20U
@@ -26,12 +32,16 @@
 struct plan_query {
 	const struct scmi_protocol_handle *ph;
 	struct mutex lock;
+#ifdef SUNTUNER_SM89XX
+	char *snapshot_buf;
+	size_t snapshot_len;
+#endif
 };
 
-static int plan_attributes(const struct scmi_protocol_handle *ph)
+static int plan_attributes(const struct scmi_protocol_handle *ph, u32 *num_domains)
 {
 	struct scmi_xfer *t;
-	u32 attrs;
+	u32 attrs, doms;
 	int ret;
 
 	ret = ph->xops->xfer_get_init(ph, PROTOCOL_ATTRIBUTES, 0, 16, &t);
@@ -45,16 +55,26 @@ static int plan_attributes(const struct scmi_protocol_handle *ph)
 		goto out;
 	}
 	attrs = get_unaligned_le32(t->rx.buf);
-	/* This image reports two domains and power in microwatts. */
-	if ((attrs & 0xffff) != PLAN_DOMAINS || ((attrs >> 16) & 3) != 2)
+	doms = attrs & 0xffff;
+	/* Require power reported in microwatts ((attrs >> 16) & 3 == 2). */
+#ifdef SUNTUNER_SM89XX
+	if (!doms || doms > PLAN_MAX_DOMAINS || ((attrs >> 16) & 3) != 2)
 		ret = -EOPNOTSUPP;
+	else
+		*num_domains = doms;
+#else
+	if (doms != PLAN_DOMAINS || ((attrs >> 16) & 3) != 2)
+		ret = -EOPNOTSUPP;
+	else
+		*num_domains = doms;
+#endif
 out:
 	ph->xops->xfer_put(ph, t);
 	return ret;
 }
 
 static int plan_domain(const struct scmi_protocol_handle *ph, u32 domain,
-		       char *buf, size_t *written)
+		       char *buf, size_t cap, size_t *written)
 {
 	u32 index = 0;
 	u16 remaining;
@@ -80,7 +100,7 @@ static int plan_domain(const struct scmi_protocol_handle *ph, u32 domain,
 		}
 		returned = get_unaligned_le16(t->rx.buf);
 		remaining = get_unaligned_le16((u8 *)t->rx.buf + 2);
-#ifdef SUNTUNER_SM8850
+#if defined(SUNTUNER_SM8850) || defined(SUNTUNER_SM89XX)
 		if (!returned || returned > (t->rx.len - 4) / PLAN_RECORD_SIZE ||
 		    index + returned + remaining > PLAN_STATES) {
 #else
@@ -101,13 +121,19 @@ static int plan_domain(const struct scmi_protocol_handle *ph, u32 domain,
 				ret = -EPROTO;
 				goto release;
 			}
-			if (PAGE_SIZE - *written < 128) {
+			if (cap - *written < 128) {
 				ret = -EOVERFLOW;
 				goto release;
 			}
+#ifdef SUNTUNER_SM89XX
+			*written += scnprintf(buf + *written, cap - *written,
+				"%u,%u,%u,%u,%u,%u,%u\n", domain, index, perf,
+				power, latency, freq, level_index);
+#else
 			*written += sysfs_emit_at(buf, *written,
 				"%u,%u,%u,%u,%u,%u,%u\n", domain, index, perf,
 				power, latency, freq, level_index);
+#endif
 		}
 release:
 		ph->xops->xfer_put(ph, t);
@@ -117,47 +143,128 @@ release:
 	return 0;
 }
 
+static int plan_fill_snapshot(struct plan_query *query, char *buf, size_t cap,
+			      size_t *out_written)
+{
+	const struct scmi_protocol_handle *ph = query->ph;
+	u64 start_ns;
+	u32 version, num_domains = 0, domain;
+	size_t written = 0;
+	int ret;
+
+	start_ns = ktime_get_ns();
+	ret = ph->xops->version_get(ph, &version);
+	if (ret)
+		return ret;
+#ifdef SUNTUNER_SM89XX
+	if ((version >> 16) != 4)
+		return -EOPNOTSUPP;
+#else
+	if (version != 0x40000)
+		return -EOPNOTSUPP;
+#endif
+	ret = plan_attributes(ph, &num_domains);
+	if (ret)
+		return ret;
+#ifdef SUNTUNER_SM89XX
+	written += scnprintf(buf + written, cap - written,
+		"# fresh_native_query=1,physical_voltage_measured=0,atomic_snapshot=0\n"
+		"# start_ns=%llu,protocol_version=0x%x,power_unit=uW,domains=%u\n"
+		"domain,query_index,perf_value,estimated_power_uW,latency_us,indicative_freq_kHz,level_index\n",
+		(unsigned long long)start_ns, version, num_domains);
+#else
+	written += sysfs_emit_at(buf, written,
+		"# fresh_native_query=1,physical_voltage_measured=0,atomic_snapshot=0\n"
+		"# start_ns=%llu,protocol_version=0x%x,power_unit=uW\n"
+		"domain,query_index,perf_value,estimated_power_uW,latency_us,indicative_freq_kHz,level_index\n",
+		(unsigned long long)start_ns, version);
+#endif
+	for (domain = 0; domain < num_domains; domain++) {
+		ret = plan_domain(ph, domain, buf, cap, &written);
+		if (ret)
+			return ret;
+	}
+	if (cap - written < 64)
+		return -EOVERFLOW;
+#ifdef SUNTUNER_SM89XX
+	written += scnprintf(buf + written, cap - written, "# end_ns=%llu\n",
+		(unsigned long long)ktime_get_ns());
+#else
+	written += sysfs_emit_at(buf, written, "# end_ns=%llu\n",
+		(unsigned long long)ktime_get_ns());
+#endif
+	*out_written = written;
+	return 0;
+}
+
+#ifdef SUNTUNER_SM89XX
+/* Use a bin_attribute so 3+ cluster tables (> 4 KB PAGE_SIZE) stream cleanly via cat. */
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(6, 13, 0)
+static ssize_t snapshot_read(struct file *filp, struct kobject *kobj,
+			     const struct bin_attribute *attr, char *buf,
+			     loff_t off, size_t count)
+#else
+static ssize_t snapshot_read(struct file *filp, struct kobject *kobj,
+			     struct bin_attribute *attr, char *buf,
+			     loff_t off, size_t count)
+#endif
+{
+	struct device *dev = kobj_to_dev(kobj);
+	struct plan_query *query = dev_get_drvdata(dev);
+	ssize_t ret;
+
+	ret = mutex_lock_interruptible(&query->lock);
+	if (ret)
+		return ret;
+	if (off == 0) {
+		size_t written = 0;
+
+		query->snapshot_len = 0;
+		ret = plan_fill_snapshot(query, query->snapshot_buf,
+					 PLAN_SNAPSHOT_CAPACITY, &written);
+		if (ret) {
+			mutex_unlock(&query->lock);
+			return ret;
+		}
+		query->snapshot_len = written;
+	}
+	ret = memory_read_from_buffer(buf, count, &off, query->snapshot_buf,
+				      query->snapshot_len);
+	mutex_unlock(&query->lock);
+	return ret;
+}
+
+static BIN_ATTR(snapshot, 0400, snapshot_read, NULL, 0);
+
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(6, 13, 0)
+static const struct bin_attribute *const plan_bin_attrs[] = {
+#else
+static struct bin_attribute *plan_bin_attrs[] = {
+#endif
+	&bin_attr_snapshot,
+	NULL,
+};
+
+static const struct attribute_group plan_group = {
+	.bin_attrs = plan_bin_attrs,
+};
+
+static const struct attribute_group *plan_groups[] = {
+	&plan_group,
+	NULL,
+};
+#else
 static ssize_t snapshot_show(struct device *dev,
 			     struct device_attribute *attr, char *buf)
 {
 	struct plan_query *query = dev_get_drvdata(dev);
-	const struct scmi_protocol_handle *ph = query->ph;
-	u64 start_ns;
-	u32 version, domain;
 	size_t written = 0;
 	int ret;
 
 	ret = mutex_lock_interruptible(&query->lock);
 	if (ret)
 		return ret;
-	start_ns = ktime_get_ns();
-	ret = ph->xops->version_get(ph, &version);
-	if (ret)
-		goto out;
-	if (version != 0x40000) {
-		ret = -EOPNOTSUPP;
-		goto out;
-	}
-	ret = plan_attributes(ph);
-	if (ret)
-		goto out;
-	written += sysfs_emit_at(buf, written,
-		"# fresh_native_query=1,physical_voltage_measured=0,atomic_snapshot=0\n"
-		"# start_ns=%llu,protocol_version=0x%x,power_unit=uW\n"
-		"domain,query_index,perf_value,estimated_power_uW,latency_us,indicative_freq_kHz,level_index\n",
-		(unsigned long long)start_ns, version);
-	for (domain = 0; domain < PLAN_DOMAINS; domain++) {
-		ret = plan_domain(ph, domain, buf, &written);
-		if (ret)
-			goto out;
-	}
-	if (PAGE_SIZE - written < 64) {
-		ret = -EOVERFLOW;
-		goto out;
-	}
-	written += sysfs_emit_at(buf, written, "# end_ns=%llu\n",
-		(unsigned long long)ktime_get_ns());
-out:
+	ret = plan_fill_snapshot(query, buf, PAGE_SIZE, &written);
 	mutex_unlock(&query->lock);
 	/* A failed or incomplete query is returned as an error, never a table. */
 	if (ret)
@@ -172,6 +279,7 @@ static struct attribute *plan_attrs[] = {
 	NULL,
 };
 ATTRIBUTE_GROUPS(plan);
+#endif
 
 static int plan_probe(struct scmi_device *sdev)
 {
@@ -191,6 +299,12 @@ static int plan_probe(struct scmi_device *sdev)
 	query = devm_kzalloc(&sdev->dev, sizeof(*query), GFP_KERNEL);
 	if (!query)
 		return -ENOMEM;
+#ifdef SUNTUNER_SM89XX
+	query->snapshot_buf = devm_kzalloc(&sdev->dev, PLAN_SNAPSHOT_CAPACITY,
+					   GFP_KERNEL);
+	if (!query->snapshot_buf)
+		return -ENOMEM;
+#endif
 	query->ph = ph;
 	mutex_init(&query->lock);
 	dev_set_drvdata(&sdev->dev, query);

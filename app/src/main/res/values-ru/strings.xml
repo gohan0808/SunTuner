@@ -149,6 +149,7 @@
     <string name="compat_selinux_disabled">Отключён</string>
     <string name="compat_no_root_hint">Сохранены данные модели и ядра. Проверьте права Root и повторите.</string>
     <string name="compat_archive_hint">При сохранении собираются активные uefi, xbl, xbl_config и доступная конфигурация ядра.</string>
+    <string name="compat_archive_hint_vplan">При сохранении собираются активные uefi, xbl, xbl_config, vplan, vplan_mini и доступная конфигурация ядра.</string>
 
     <!-- Stress test & run details -->
     <string name="benchmark_title">Стресс-тест</string>
@@ -161,6 +162,7 @@
     <string name="benchmark_freq_mode">Частота</string>
     <string name="freq_mode_system">Авто</string>
     <string name="freq_mode_max">Макс.</string>
+    <string name="freq_mode_fixed_trial">Проверить фиксацию</string>
     <string name="freq_mode_fixed">Фикс.</string>
     <string name="benchmark_workload">Нагрузка</string>
     <string name="workload_mixed">INT + FP</string>
@@ -174,6 +176,9 @@
     <string name="core_preset_all">Все ядра 0–7</string>
     <string name="core_preset_big">Старшие 6–7</string>
     <string name="core_preset_little">Средние/малые 0–5</string>
+    <string name="core_preset_prime">Прайм 6–7</string>
+    <string name="core_preset_mid">Средние 3–5</string>
+    <string name="core_preset_little_tri">Малые 0–2</string>
     <string name="core_preset_cpu6">Одно ядро CPU6</string>
     <string name="benchmark_core_offline_desc">CPU%1$d выкл.</string>
     <string name="benchmark_core_offline">Выкл</string>
@@ -196,7 +201,7 @@
     <string name="run_target_unlocked">диапазон не фикс.</string>
     <string name="run_target_suffix">цель %1$s (%2$s)</string>
     <string name="run_freq_range">Мин %1$s · Макс %2$s</string>
-    <string name="run_cluster_avg">PDP%1$d · Средн. %2$s MHz%3$s</string>
+    <string name="run_cluster_avg_named">%1$s · Средн. %2$s MHz%3$s</string>
     <string name="run_col_core">Ядро</string>
     <string name="run_col_clock">MHz</string>
     <string name="run_col_busy">Загр.</string>
@@ -260,6 +265,9 @@
     <string name="cdt_recovered_previous">Предыдущий CDT восстановлен и проверен.</string>
     <string name="cdt_recovered_target">Целевой CDT от прошлой операции проверен.</string>
     <string name="cdt_recovered_plan_failed">%1$s Не удалось прочитать план напряжений; обновите позже.</string>
+    <string name="backend_err_unsupported_soc">Настройка этого чипа не поддерживается. Проверка совместимости доступна.</string>
+    <string name="backend_err_stress_cleanup">Не удалось восстановить настройки ЦП после стресс-теста. Обновите данные перед следующим тестом.</string>
+    <string name="cdt_verified_status_missing">CDT проверен, но не удалось прочитать состояние раздела. Обновите данные и проверьте состояние перед перезагрузкой.</string>
     <string name="cdt_verified_plan_missing">CDT проверен, но план напряжений прочитать не удалось. Обновите позже.</string>
     <string name="cdt_unchanged_with_detail">CDT не изменён.\n%1$s</string>
     <string name="cdt_write_not_started">Запись не началась.</string>
@@ -301,7 +309,7 @@
     <string name="error_policy_freq_invalid">Некорректная таблица частот для policy%1$d</string>
     <string name="error_scmi_plan_missing">Отсутствует план SCMI</string>
     <string name="error_scmi_plan_incomplete">Неполный план SCMI</string>
-    <string name="error_sm8850_model_invalid">Ошибка проверки модели напряжений SM8850 SCMI</string>
+    <string name="error_scmi_model_invalid">Ошибка проверки модели напряжений %1$s SCMI</string>
     <string name="error_scmi_read_incomplete">Неполное чтение SCMI</string>
     <string name="error_load_incomplete">Сбор данных стресс-теста не завершён</string>
     <string name="error_load_duration_invalid">Некорректная длительность теста</string>
@@ -325,6 +333,7 @@
     <string name="backend_err_scmi_not_bound">Модуль SCMI PERF не привязан</string>
     <string name="backend_err_module_load_failed">Не удалось загрузить %1$s (ядро %2$s)</string>
     <string name="backend_err_module_busy">Модуль %1$s занят другим процессом</string>
+    <string name="backend_err_qos_parameters">Не удалось проверить параметры модуля фиксации частоты. Тест не запущен.</string>
     <string name="backend_err_missing_qos_module">Нет подходящего модуля фиксации частоты для этого ядра</string>
     <string name="backend_err_qos_module_busy">Модуль фиксации частоты занят другой задачей</string>
     <string name="backend_err_cdt_not_found">Раздел CDT не найден</string>
@@ -352,7 +361,7 @@
     <string name="backend_err_scmi_freq_mismatch">Частоты системы не совпадают с планом SCMI</string>
     <string name="backend_err_policy_no_perf">В policy%1$s отсутствует регулятор performance</string>
     <string name="backend_err_policy_unsupported_freq">policy%1$s не поддерживает %2$s kHz</string>
-    <string name="backend_err_policy_layout_mismatch">Конфигурация кластера policy%1$s не соответствует 6+2</string>
+    <string name="backend_err_policy_layout_mismatch">Конфигурация кластера policy%1$s не соответствует %2$s</string>
     <string name="backend_err_slot_changed">Активный слот изменился; повторите проверку</string>
     <string name="backend_err_no_config_gz">Ядро не предоставляет читаемый /proc/config.gz</string>
     <string name="backend_err_scmi_before_cdt_failed">Не удалось прочитать план SCMI; запись CDT не началась</string>
@@ -369,6 +378,7 @@
     <string name="backend_err_cpr_tool_missing">Отсутствует модуль анализа шин питания</string>
     <string name="backend_err_qfprom_not_found">Не найден читаемый узел фьюзов QFPROM</string>
     <string name="backend_err_cpr_table_not_found">В текущем разделе XBL не найдена таблица напряжений CPR</string>
+    <string name="backend_err_cpr_vplan_table_not_found">В текущих разделах vplan не найдена таблица напряжений CPR</string>
     <string name="backend_err_cpr_empty_result">Не удалось рассчитать ни одной таблицы напряжений шин</string>
     <string name="backend_err_xbl_partition_not_found">Раздел %1$s не найден</string>
     <string name="backend_err_qfprom_read_failed">Не удалось прочитать фьюзы QFPROM (%1$s)</string>
@@ -402,6 +412,10 @@
     <string name="rail_gfx_meaning">Питает шейдерное ядро GPU Adreno, определяя нагрев и энергопотребление в играх и графике.</string>
     <string name="rail_gmxc_title">Память GPU</string>
     <string name="rail_gmxc_meaning">Питает внутренний кэш и массивы SRAM графического процессора.</string>
+    <string name="rail_bx_title">Магистраль SoC</string>
+    <string name="rail_bx_meaning">Питает высокоскоростную шину SoC и мост памяти; связана по ограничениям с линией памяти GPU.</string>
+    <string name="rail_disp_title">Ядро дисплея</string>
+    <string name="rail_disp_meaning">Питает выделенное ядро подсистемы дисплея и конвейер вывода на экран.</string>
     <string name="rail_cx_title">Цифровое ядро SoC</string>
     <string name="rail_cx_meaning">Питает общую цифровую логику SoC, межсоединения и периферийные контроллеры.</string>
     <string name="rail_mx_title">Массив памяти SoC</string>
@@ -433,9 +447,13 @@
     <string name="corner_generic">Уровень</string>
     <string name="voltage_more_desc">Ещё</string>
     <string name="voltage_cluster_little">Малый кластер</string>
+    <string name="voltage_cluster_mid">Средний кластер</string>
     <string name="voltage_cluster_big">Старший кластер</string>
+    <string name="voltage_cluster_prime">Прайм-кластер</string>
     <string name="voltage_cluster_short_little">Малые</string>
+    <string name="voltage_cluster_short_mid">Средние</string>
     <string name="voltage_cluster_short_big">Старшие</string>
+    <string name="voltage_cluster_short_prime">Прайм</string>
     <string name="voltage_cluster_generic">Кластер %1$d</string>
     <string name="voltage_section_clusters">Напряжения кластеров</string>
     <string name="voltage_cluster_meta">%1$s–%2$s GHz · %3$d шагов</string>
@@ -448,6 +466,7 @@
     <string name="rails_pill_pending">Записано · ребут</string>
     <string name="rails_pill_active">Активно · %1$d/%2$d шин</string>
     <string name="rails_sheet_state_stock">Сток</string>
+    <string name="rails_state_unconfirmed">Активация не подтверждена</string>
     <string name="rails_sheet_state_pending">После перезагрузки</string>
     <string name="rails_sheet_state_active">Активно</string>
     <string name="rails_sheet_meta_with_state">%1$s · %2$d ур. · %3$s · %4$s</string>
@@ -457,6 +476,8 @@
     <string name="rail_ebi_short">Контроллер памяти DDR и PHY</string>
     <string name="rail_gfx_short">Шейдерное ядро GPU Adreno</string>
     <string name="rail_gmxc_short">Внутренний кэш и SRAM GPU</string>
+    <string name="rail_bx_short">Высокоскоростная шина и мост памяти</string>
+    <string name="rail_disp_short">Конвейер дисплея и интерфейс панели</string>
     <string name="rail_cx_short">Цифровая логика и шины SoC</string>
     <string name="rail_mx_short">Внутренние массивы SRAM SoC</string>
     <string name="rail_mxc_short">Выделенный кэш и ядро памяти</string>

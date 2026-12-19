@@ -1,19 +1,24 @@
 // SPDX-License-Identifier: GPL-2.0-only
-/* Temporary frequency bounds for each PJZ110 cpufreq policy during a benchmark. */
+/* Temporary CPU frequency bounds for each cpufreq policy during a benchmark. */
 #include <linux/cpufreq.h>
+#include <linux/cpumask.h>
 #include <linux/module.h>
 #include <linux/pm_qos.h>
 
+#define MAX_QOS_LOCKS 8U
+
 static unsigned int pdp0_khz;
 static unsigned int pdp1_khz;
+static char *targets;
 module_param(pdp0_khz, uint, 0400);
 module_param(pdp1_khz, uint, 0400);
+module_param(targets, charp, 0400);
 
 static struct {
 	struct cpufreq_policy *policy;
 	struct freq_qos_request ceiling;
 	struct freq_qos_request floor;
-} locks[2];
+} locks[MAX_QOS_LOCKS];
 
 static void clear_locks(void)
 {
@@ -31,16 +36,17 @@ static void clear_locks(void)
 	}
 }
 
-static int add_lock(unsigned int index, unsigned int khz)
+static int add_lock_range(unsigned int index, unsigned int first,
+			  unsigned int last, unsigned int khz)
 {
-	unsigned int first = index ? 6 : 0;
-	unsigned int last = index ? 7 : 5;
 	unsigned int core;
 	struct cpufreq_policy *policy = NULL;
 	int rc;
 
 	if (!khz)
 		return 0;
+	if (index >= ARRAY_SIZE(locks) || first > last || last >= nr_cpu_ids)
+		return -EINVAL;
 
 	for (core = first; core <= last && !policy; core++)
 		policy = cpufreq_cpu_get(core);
@@ -66,15 +72,81 @@ put:
 	return rc;
 }
 
+static const char *parse_uint(const char *p, unsigned int *out)
+{
+	unsigned int val = 0;
+	bool any = false;
+
+	while (*p >= '0' && *p <= '9') {
+		unsigned int d = (unsigned int)(*p - '0');
+
+		if (val > (UINT_MAX - d) / 10U)
+			return NULL;
+		val = val * 10U + d;
+		any = true;
+		p++;
+	}
+	if (!any)
+		return NULL;
+	*out = val;
+	return p;
+}
+
+/* Parse comma-separated "<first>-<last>:<khz>" or "<cpu>:<khz>" targets. */
+static int apply_targets(const char *spec)
+{
+	const char *p = spec;
+	unsigned int slot = 0;
+	int rc;
+
+	while (*p) {
+		unsigned int first = 0, last = 0, khz = 0;
+
+		if (*p == ',') {
+			p++;
+			continue;
+		}
+		p = parse_uint(p, &first);
+		if (!p)
+			return -EINVAL;
+		if (*p == '-') {
+			p = parse_uint(p + 1, &last);
+			if (!p)
+				return -EINVAL;
+		} else {
+			last = first;
+		}
+		if (*p != ':')
+			return -EINVAL;
+		p = parse_uint(p + 1, &khz);
+		if (!p || (*p != ',' && *p != '\0'))
+			return -EINVAL;
+		if (khz) {
+			if (slot >= ARRAY_SIZE(locks))
+				return -EINVAL;
+			rc = add_lock_range(slot++, first, last, khz);
+			if (rc)
+				return rc;
+		}
+		if (*p == ',')
+			p++;
+	}
+	return slot ? 0 : -EINVAL;
+}
+
 static int __init sm8750_stress_qos_init(void)
 {
 	int rc;
 
-	if (!pdp0_khz && !pdp1_khz)
-		return -EINVAL;
-	rc = add_lock(0, pdp0_khz);
-	if (!rc)
-		rc = add_lock(1, pdp1_khz);
+	if (targets && targets[0]) {
+		rc = apply_targets(targets);
+	} else {
+		if (!pdp0_khz && !pdp1_khz)
+			return -EINVAL;
+		rc = add_lock_range(0, 0, 5, pdp0_khz);
+		if (!rc)
+			rc = add_lock_range(1, 6, 7, pdp1_khz);
+	}
 	if (rc)
 		clear_locks();
 	return rc;
@@ -83,4 +155,4 @@ static int __init sm8750_stress_qos_init(void)
 module_init(sm8750_stress_qos_init);
 module_exit(clear_locks);
 MODULE_LICENSE("GPL");
-MODULE_DESCRIPTION("Temporary CPU frequency floor and ceiling for PJZ110 benchmark");
+MODULE_DESCRIPTION("Temporary CPU frequency floor and ceiling for SunTuner benchmark");

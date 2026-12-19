@@ -149,6 +149,7 @@
     <string name="compat_selinux_disabled">已关闭</string>
     <string name="compat_no_root_hint">已保留机型和内核信息。检查 Root 授权后可重新检测。</string>
     <string name="compat_archive_hint">保存时会采集活动槽的 uefi、xbl、xbl_config 和可读的内核配置。</string>
+    <string name="compat_archive_hint_vplan">保存时会采集活动槽的 uefi、xbl、xbl_config、vplan、vplan_mini 和可读的内核配置。</string>
 
     <!-- Stress test & run details -->
     <string name="benchmark_title">烤机</string>
@@ -161,6 +162,7 @@
     <string name="benchmark_freq_mode">调频</string>
     <string name="freq_mode_system">系统</string>
     <string name="freq_mode_max">性能</string>
+    <string name="freq_mode_fixed_trial">尝试锁频</string>
     <string name="freq_mode_fixed">锁频</string>
     <string name="benchmark_workload">负载</string>
     <string name="workload_mixed">INT + FP</string>
@@ -174,6 +176,9 @@
     <string name="core_preset_all">全核 0–7</string>
     <string name="core_preset_big">双大核 6–7</string>
     <string name="core_preset_little">中/小核 0–5</string>
+    <string name="core_preset_prime">双超大核 6–7</string>
+    <string name="core_preset_mid">中核 3–5</string>
+    <string name="core_preset_little_tri">小核 0–2</string>
     <string name="core_preset_cpu6">单核 CPU6</string>
     <string name="benchmark_core_offline_desc">CPU%1$d 离线</string>
     <string name="benchmark_core_offline">离线</string>
@@ -196,7 +201,7 @@
     <string name="run_target_unlocked">范围未锁定</string>
     <string name="run_target_suffix">目标 %1$s（%2$s）</string>
     <string name="run_freq_range">下限 %1$s · 上限 %2$s</string>
-    <string name="run_cluster_avg">PDP%1$d · 驻留均频 %2$s MHz%3$s</string>
+    <string name="run_cluster_avg_named">%1$s · 驻留均频 %2$s MHz%3$s</string>
     <string name="run_col_core">核</string>
     <string name="run_col_clock">主频</string>
     <string name="run_col_busy">忙碌</string>
@@ -260,6 +265,9 @@
     <string name="cdt_recovered_previous">已恢复并校验操作前的 CDT。</string>
     <string name="cdt_recovered_target">已确认并校验上次操作的目标 CDT。</string>
     <string name="cdt_recovered_plan_failed">%1$s 电压计划读取失败，可稍后刷新。</string>
+    <string name="backend_err_unsupported_soc">当前芯片不支持调校，仍可进行兼容性检测。</string>
+    <string name="backend_err_stress_cleanup">未能恢复烤机前的 CPU 设置，请刷新重试后再开始烤机。</string>
+    <string name="cdt_verified_status_missing">CDT 校验通过，但无法读取分区状态。请先刷新确认状态，再重启。</string>
     <string name="cdt_verified_plan_missing">CDT 校验通过，电压计划读取失败，可稍后刷新。</string>
     <string name="cdt_unchanged_with_detail">CDT 未改动。\n%1$s</string>
     <string name="cdt_write_not_started">写入未开始。</string>
@@ -301,7 +309,7 @@
     <string name="error_policy_freq_invalid">policy%1$d 的系统频点表无效</string>
     <string name="error_scmi_plan_missing">SCMI 计划缺失</string>
     <string name="error_scmi_plan_incomplete">SCMI 计划不完整</string>
-    <string name="error_sm8850_model_invalid">SM8850 SCMI 电压模型校验失败</string>
+    <string name="error_scmi_model_invalid">%1$s SCMI 电压模型校验失败</string>
     <string name="error_scmi_read_incomplete">SCMI 读回未完成</string>
     <string name="error_load_incomplete">烤机采样未完整结束</string>
     <string name="error_load_duration_invalid">烤机时长无效</string>
@@ -325,6 +333,7 @@
     <string name="backend_err_scmi_not_bound">SCMI PERF 读表模块未绑定</string>
     <string name="backend_err_module_load_failed">加载 %1$s 失败（当前内核 %2$s）</string>
     <string name="backend_err_module_busy">模块 %1$s 正在被其他程序使用</string>
+    <string name="backend_err_qos_parameters">锁频模块参数校验失败，未启动烤机。</string>
     <string name="backend_err_missing_qos_module">当前内核缺少匹配的锁频模块</string>
     <string name="backend_err_qos_module_busy">已有其他任务正在使用锁频模块</string>
     <string name="backend_err_cdt_not_found">未找到 CDT 分区</string>
@@ -352,7 +361,7 @@
     <string name="backend_err_scmi_freq_mismatch">系统频点与 SCMI 计划不匹配</string>
     <string name="backend_err_policy_no_perf">policy%1$s 缺少 performance 调速器</string>
     <string name="backend_err_policy_unsupported_freq">policy%1$s 不支持 %2$s kHz</string>
-    <string name="backend_err_policy_layout_mismatch">policy%1$s 的 CPU 簇布局与 6+2 适配不匹配</string>
+    <string name="backend_err_policy_layout_mismatch">policy%1$s 的 CPU 簇布局与 %2$s 适配不匹配</string>
     <string name="backend_err_slot_changed">活动槽位已变化，请重新检测</string>
     <string name="backend_err_no_config_gz">内核未提供可读的 /proc/config.gz</string>
     <string name="backend_err_scmi_before_cdt_failed">读取 SCMI 计划失败，未开始写入 CDT</string>
@@ -369,6 +378,7 @@
     <string name="backend_err_cpr_tool_missing">缺少电源轨解析组件</string>
     <string name="backend_err_qfprom_not_found">未找到可读的 QFPROM 熔丝节点</string>
     <string name="backend_err_cpr_table_not_found">当前 XBL 分区未找到匹配的 CPR 电压表结构</string>
+    <string name="backend_err_cpr_vplan_table_not_found">当前 vplan 分区未找到匹配的 CPR 电压表结构</string>
     <string name="backend_err_cpr_empty_result">未计算出任何有效电源轨电压表</string>
     <string name="backend_err_xbl_partition_not_found">未找到 %1$s 分区</string>
     <string name="backend_err_qfprom_read_failed">无法读取 QFPROM 熔丝（%1$s）</string>
@@ -403,6 +413,10 @@
     <string name="rail_gfx_meaning">给 Adreno GPU 渲染核心供电，直接决定游戏与图形渲染的功耗和发热。</string>
     <string name="rail_gmxc_title">GPU 缓存存储</string>
     <string name="rail_gmxc_meaning">给 GPU 内部高速缓存与 SRAM 存储阵列供电。</string>
+    <string name="rail_bx_title">系统互连骨干</string>
+    <string name="rail_bx_meaning">给片上高速互连骨干与内存桥接逻辑供电，与 GPU 缓存轨联动约束。</string>
+    <string name="rail_disp_title">显示专用核心</string>
+    <string name="rail_disp_meaning">给独立显示子系统核心与高刷屏幕输出管线供电。</string>
     <string name="rail_cx_title">芯片数字核心</string>
     <string name="rail_cx_meaning">给 SoC 公共数字逻辑、互连总线及外设控制器供电。</string>
     <string name="rail_mx_title">芯片内部存储</string>
@@ -437,9 +451,13 @@
     <!-- Material 3 simplified UI labels -->
     <string name="voltage_more_desc">更多操作</string>
     <string name="voltage_cluster_little">小核集群</string>
+    <string name="voltage_cluster_mid">中核集群</string>
     <string name="voltage_cluster_big">大核集群</string>
+    <string name="voltage_cluster_prime">超大核集群</string>
     <string name="voltage_cluster_short_little">小核</string>
+    <string name="voltage_cluster_short_mid">中核</string>
     <string name="voltage_cluster_short_big">大核</string>
+    <string name="voltage_cluster_short_prime">超大核</string>
     <string name="voltage_cluster_generic">核心集群 %1$d</string>
     <string name="voltage_section_clusters">核心电压明细</string>
     <string name="voltage_cluster_meta">%1$s–%2$s GHz · %3$d 档</string>
@@ -452,6 +470,7 @@
     <string name="rails_pill_pending">已写入 · 重启生效</string>
     <string name="rails_pill_active">已生效 · %1$d/%2$d 轨</string>
     <string name="rails_sheet_state_stock">原厂</string>
+    <string name="rails_state_unconfirmed">无法确认是否生效</string>
     <string name="rails_sheet_state_pending">重启后生效</string>
     <string name="rails_sheet_state_active">已生效</string>
     <string name="rails_sheet_meta_with_state">%1$s · %2$d 档 · %3$s · %4$s</string>
@@ -461,6 +480,8 @@
     <string name="rail_ebi_short">DDR 内存控制器与高速接口</string>
     <string name="rail_gfx_short">Adreno GPU 图形渲染核心</string>
     <string name="rail_gmxc_short">GPU 内部高速缓存与阵列</string>
+    <string name="rail_bx_short">高速片上互连与存储桥接</string>
+    <string name="rail_disp_short">显示管线与屏幕接口逻辑</string>
     <string name="rail_cx_short">SoC 公共数字逻辑与总线</string>
     <string name="rail_mx_short">SoC 内部 SRAM 缓存阵列</string>
     <string name="rail_mxc_short">独立高速缓存与存储核心</string>

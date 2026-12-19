@@ -16,6 +16,7 @@ internal data class CdtPartition(
     val standalone: Boolean = false,
     val layoutCanEnable: Boolean = false,
     val pendingReboot: Boolean = false,
+    val bootCdt: String = "unknown",
 ) {
     val state: PlanState?
         get() = when {
@@ -56,6 +57,14 @@ internal data class CdtOperationResult(
     val logSaved: Boolean,
     val writeFailure: CdtWriteFailureGuidance? = null,
 )
+
+@StringRes
+internal fun verifiedCdtReportWarning(partition: CdtPartition?, readVoltagePlan: Boolean, plan: DevicePlan?): Int? =
+    when {
+        partition == null -> R.string.cdt_verified_status_missing
+        readVoltagePlan && !partition.standalone && plan == null -> R.string.cdt_verified_plan_missing
+        else -> null
+    }
 
 internal enum class CdtImageExportKind { BACKUP, BUILT_ENABLED }
 

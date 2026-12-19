@@ -48,39 +48,83 @@ internal data class DevicePlan(
     val online: Set<Int>,
     val baseline: List<Level>?,
     val current: List<Level>,
-    val sm8850: Boolean = false,
+    val topology: CpuTopology = CpuTopology.DUAL_6_2,
+    val planModel: String? = null,
     val estimatedScmiVoltage: Boolean = false,
     val cdtFlashSupported: Boolean = true,
     val cdtPendingReboot: Boolean = false,
 )
 
+internal enum class ModuleAvailability {
+    UNAVAILABLE, CANDIDATE, AVAILABLE;
+
+    companion object {
+        fun parse(value: String) = when (value) {
+            "1" -> AVAILABLE
+            "candidate" -> CANDIDATE
+            else -> UNAVAILABLE
+        }
+    }
+}
+
 internal data class BenchmarkDevice(
     val bootId: String,
     val online: Set<Int>,
     val frequencies: Map<Int, List<Int>>,
-    val fixedSupported: Boolean,
-    val voltagePlanSupported: Boolean = false,
-)
+    val fixedModule: ModuleAvailability,
+    val voltageModule: ModuleAvailability = ModuleAvailability.UNAVAILABLE,
+    val topology: CpuTopology = CpuTopology.DUAL_6_2,
+) {
+    val canAttemptFixed get() = fixedModule != ModuleAvailability.UNAVAILABLE
+    val voltagePlanSupported get() = voltageModule == ModuleAvailability.AVAILABLE
 
-internal fun parseBenchmarkDevice(output: String, context: Context): BenchmarkDevice {
+    // Availability is re-evaluated on refresh. It does not change past measurements.
+    fun sameCpuConfiguration(other: BenchmarkDevice?): Boolean =
+        other != null && bootId == other.bootId && topology == other.topology &&
+            online == other.online && frequencies == other.frequencies
+
+    fun afterVoltageRead(success: Boolean): BenchmarkDevice {
+        if (voltageModule != ModuleAvailability.CANDIDATE) return this
+        return copy(voltageModule = if (success) ModuleAvailability.AVAILABLE else ModuleAvailability.UNAVAILABLE)
+    }
+}
+
+internal fun parseBenchmarkDevice(output: String, context: Context): BenchmarkDevice =
+    parseBenchmarkDevice(output) { id, args -> context.localizedString(id, *args) }
+
+internal fun parseBenchmarkDevice(
+    output: String,
+    str: (Int, Array<out Any>) -> String = { id, args -> "res#$id(${args.joinToString()})" },
+): BenchmarkDevice {
     val lines = output.lineSequence().map(String::trim).toList()
     fun value(tag: String) = lines.single { it.startsWith("$tag ") }.removePrefix("$tag ")
+    fun optionalValue(tag: String) = lines.singleOrNull { it.startsWith("$tag ") }?.removePrefix("$tag ")
+
+    val profile = PlatformProfile.forSocModel(optionalValue("PLAN_MODEL") ?: "SM8750")
+    val topology = optionalValue("TOPOLOGY")?.let(CpuTopology::parse) ?: profile.defaultTopology
     val online = value("ONLINE").split(',').flatMap {
         it.substringBefore('-').toInt()..it.substringAfter('-', it).toInt()
     }.toSet()
     val bootId = value("BOOT")
-    require(bootId.isNotBlank() && online.isNotEmpty() && online.all { it in 0..7 }) {
-        context.localizedString(R.string.error_cpu_topology_incomplete)
+    require(bootId.isNotBlank() && online.isNotEmpty() && online.all { it in topology.allCores }) {
+        str(R.string.error_cpu_topology_incomplete, emptyArray())
     }
-    val frequencies = online.map(::domainFor).toSet().associateWith { domain ->
-        val policy = if (domain == 0) 0 else 6
-        val points = value("POLICY $policy").split(Regex("\\s+")).map(String::toInt)
+    val activeClusters = topology.clusters.filter { cluster -> cluster.cores.any { it in online } }
+    val frequencies = activeClusters.associate { cluster ->
+        val points = value("POLICY ${cluster.policy}").split(Regex("\\s+")).map(String::toInt)
         require(points.isNotEmpty() && points.all { it > 0 }) {
-            context.localizedString(R.string.error_policy_freq_invalid, policy)
+            str(R.string.error_policy_freq_invalid, arrayOf(cluster.policy))
         }
-        points.distinct().sorted()
+        cluster.domain to points.distinct().sorted()
     }
-    return BenchmarkDevice(bootId, online, frequencies, value("FIXED") == "1", value("VOLTAGE") == "1")
+    return BenchmarkDevice(
+        bootId = bootId,
+        online = online,
+        frequencies = frequencies,
+        fixedModule = ModuleAvailability.parse(value("FIXED")),
+        voltageModule = ModuleAvailability.parse(value("VOLTAGE")),
+        topology = topology,
+    )
 }
 
 internal fun List<Level>.frequenciesByDomain(): Map<Int, List<Int>> = groupBy(Level::domain, Level::khz)
@@ -97,8 +141,6 @@ internal enum class WorkloadKind(val argument: String, @param:StringRes val labe
     FP("fp", R.string.workload_fp),
 }
 
-internal fun domainFor(core: Int): Int = if (core < 6) 0 else 1
-
 internal data class LoadConfig(
     val cores: Set<Int>,
     val threads: Int,
@@ -106,10 +148,13 @@ internal data class LoadConfig(
     val mode: FrequencyMode,
     val targets: Map<Int, Int>,
     val workload: WorkloadKind = WorkloadKind.MIXED,
+    val topology: CpuTopology = CpuTopology.DUAL_6_2,
 ) {
+    val activeDomains: Set<Int> get() = cores.mapNotNull { topology.clusterForCore(it)?.domain }.toSet()
     val valid: Boolean
-        get() = cores.isNotEmpty() && threads in cores.size..32 && seconds in 5..3600 &&
-            (mode != FrequencyMode.FIXED || targets.keys == cores.map(::domainFor).toSet())
+        get() = cores.isNotEmpty() && cores.all { it in topology.allCores } &&
+            threads in cores.size..32 && seconds in 5..3600 &&
+            (mode != FrequencyMode.FIXED || targets.keys == activeDomains)
     val mask: Int get() = cores.fold(0) { mask, core -> mask or (1 shl core) }
 }
 
@@ -204,7 +249,7 @@ internal data class LoadRun(
     val thermalStart: Int?,
     val thermalEnd: Int?,
 ) {
-    fun summarizeStress(): StressSummary = computeStressSummary(plan, stats)
+    fun summarizeStress(): StressSummary = computeStressSummary(plan, stats, config.topology)
 }
 
 private fun voltageSourceForCoverage(cov: Double, hasPlan: Boolean): VoltageSourceKind = when {
@@ -214,12 +259,16 @@ private fun voltageSourceForCoverage(cov: Double, hasPlan: Boolean): VoltageSour
     else -> VoltageSourceKind.UNAVAILABLE
 }
 
-private fun computeStressSummary(plan: List<Level>, stats: LoadStats): StressSummary {
+internal fun computeStressSummary(
+    plan: List<Level>,
+    stats: LoadStats,
+    topology: CpuTopology = CpuTopology.DUAL_6_2,
+): StressSummary {
     val levelsByDomain = plan.groupBy { it.domain }.mapValues { (_, list) -> list.associateBy { it.khz } }
     val pvcByDomain = stats.pvcSamples.groupBy { it.domain }.mapValues { (_, list) -> list.associateBy { it.khz } }
 
     val details = stats.cores.map { core ->
-        val weightedNomMhz = stats.policies.getValue(domainFor(core.core)).weightedAvgMhz
+        val weightedNomMhz = stats.policies.getValue(topology.domainForCore(core.core)).weightedAvgMhz
         val busyRatio = (core.busyNs.toDouble() / stats.elapsedNs).coerceIn(0.0, 1.0)
         val activeMhz = core.activeMhz
         val stretchRatio = if (activeMhz != null && weightedNomMhz > 0.0) {
@@ -238,7 +287,7 @@ private fun computeStressSummary(plan: List<Level>, stats: LoadStats): StressSum
         )
     }
 
-    val clusters = details.groupBy { domainFor(it.core) }.mapValues { (domain, items) ->
+    val clusters = details.groupBy { topology.domainForCore(it.core) }.mapValues { (domain, items) ->
         val policy = stats.policies.getValue(domain)
         val totalTicks = policy.residency.values.sum()
         var pvcTicks = 0L
@@ -257,7 +306,7 @@ private fun computeStressSummary(plan: List<Level>, stats: LoadStats): StressSum
             rmsVoltageMv = if (totalTicks > 0 && coveredTicks == totalTicks) sqrt(weightedV2 / totalTicks) else null,
             nominalWeightedMhz = policy.weightedAvgMhz,
             meanActiveMhz = activeVals.takeIf { it.isNotEmpty() }?.average(),
-            pvcShare = pvcTicks.toDouble() / totalTicks,
+            pvcShare = if (totalTicks > 0) pvcTicks.toDouble() / totalTicks else 0.0,
         )
     }
 
@@ -275,18 +324,32 @@ private fun computeStressSummary(plan: List<Level>, stats: LoadStats): StressSum
     )
 }
 
-internal fun parsePlan(output: String, context: Context): DevicePlan {
+internal fun parsePlan(output: String, context: Context): DevicePlan =
+    parsePlan(output) { id, args -> context.localizedString(id, *args) }
+
+internal fun parsePlan(
+    output: String,
+    str: (Int, Array<out Any>) -> String = { id, args -> "res#$id(${args.joinToString()})" },
+): DevicePlan {
     val lines = output.lines()
     fun field(name: String) = lines.single { it.startsWith("$name ") }.substringAfter(' ')
     fun optionalField(name: String) = lines.singleOrNull { it.startsWith("$name ") }?.substringAfter(' ')
-    val model = optionalField("PLAN_MODEL")
-    val sm8850 = model == "SM8850"
-    val inferPdp1Coefficient = model == "SM8845" || model == "SM8750P"
+
+    // Legacy SM8750 reports omit PLAN_MODEL. This default is for decoding only.
+    val model = optionalField("PLAN_MODEL") ?: "SM8750"
+    val profile = PlatformProfile.forSocModel(model)
+    val topology = optionalField("TOPOLOGY")?.let(CpuTopology::parse) ?: profile.defaultTopology
+    val expectedDomains = topology.domains
+    val inferVoltageModel = profile.voltageModels.size > 1
+
     fun rows(name: String): List<Level> {
         val start = lines.indexOf("BEGIN $name")
-        require(start >= 0) { context.localizedString(R.string.error_scmi_plan_missing) }
+        require(start >= 0) { str(R.string.error_scmi_plan_missing, emptyArray()) }
         val levels = lines.drop(start + 1).takeWhile { !it.startsWith("BEGIN ") && it != "END" }
-            .filter { it.startsWith("0,") || it.startsWith("1,") }
+            .filter { line ->
+                val comma = line.indexOf(',')
+                comma > 0 && line.substring(0, comma).toIntOrNull()?.let { it in expectedDomains } == true
+            }
             .map {
                 val p = it.split(',').map(String::toInt)
                 require(p.size == 7 && p[1] == p[6] && p[3] > 0 && p[5] > 0)
@@ -294,49 +357,48 @@ internal fun parsePlan(output: String, context: Context): DevicePlan {
             }
             .sortedWith(compareBy(Level::domain, Level::index))
         val domains = levels.groupBy(Level::domain)
-        require(domains.keys == setOf(0, 1) && domains.values.all { domain ->
-            (sm8850 || domain.size == 16) &&
+        val requiredCount = profile.fixedLevelCountPerDomain
+        require(domains.keys == expectedDomains && domains.values.all { domain ->
+            (requiredCount == null || domain.size == requiredCount) &&
+                domain.isNotEmpty() &&
                 domain.map(Level::index) == domain.indices.toList() &&
                 domain.zipWithNext().all { (a, b) -> a.khz < b.khz }
-        }) { context.localizedString(R.string.error_scmi_plan_incomplete) }
+        }) { str(R.string.error_scmi_plan_incomplete, emptyArray()) }
         return levels
     }
-
-    fun applyVoltageModel(levels: List<Level>, pdp1Coefficient: Long): List<Level> =
-        levels.map { it.copy(coefficient = if (it.domain == 0) 100L else pdp1Coefficient) }
 
     val online = field("ONLINE").split(',').flatMap {
         val first = it.substringBefore('-').toInt()
         first..it.substringAfter('-', it).toInt()
     }.toSet()
     val reported = rows("current")
-    val (pdp1Coefficient, current) = if (inferPdp1Coefficient) {
-        // Accept a coefficient only when it explains the complete reported plan.
-        listOf(136L, 150L)
-            .map { coefficient -> coefficient to applyVoltageModel(reported, coefficient) }
+    val (chosenModel, current) = if (inferVoltageModel) {
+        // Accept a coefficient model only when it uniquely explains the complete reported plan.
+        profile.voltageModels
+            .map { candidate -> candidate to candidate.apply(reported) }
             .singleOrNull { (_, plan) -> plan.all { it.millivolts != null } }
             ?: (null to reported)
     } else {
-        val coefficient = if (sm8850) 150L else 136L
-        coefficient to applyVoltageModel(reported, coefficient)
+        val single = profile.voltageModels.single()
+        single to single.apply(reported)
     }
-    if (sm8850) require(current.all { it.millivolts != null }) {
-        context.localizedString(R.string.error_sm8850_model_invalid)
+    if (profile.strictVoltageModel) require(current.all { it.millivolts != null }) {
+        str(R.string.error_scmi_model_invalid, arrayOf(profile.family))
     }
     val state = PlanState.valueOf(field("STATE").uppercase())
     val declaredBaselineSource = BaselineSource.valueOf(field("BASELINE_SOURCE").uppercase())
     val baseline = when (declaredBaselineSource) {
         BaselineSource.CURRENT_STOCK -> current
-        BaselineSource.PERSISTED -> pdp1Coefficient?.let { coefficient ->
-            runCatching { applyVoltageModel(rows("baseline"), coefficient) }.getOrNull()
+        BaselineSource.PERSISTED -> chosenModel?.let { activeModel ->
+            runCatching { activeModel.apply(rows("baseline")) }.getOrNull()
                 ?.takeIf { baseline ->
-                    baseline.map { it.khz } == current.map { it.khz } &&
-                        (!(inferPdp1Coefficient || sm8850) || baseline.all { it.millivolts != null })
+                    baseline.map { it.domain to it.khz } == current.map { it.domain to it.khz } &&
+                        (!(inferVoltageModel || profile.strictVoltageModel) || baseline.all { it.millivolts != null })
                 }
         }
         BaselineSource.NONE -> null
     }
-    require(lines.contains("END")) { context.localizedString(R.string.error_scmi_read_incomplete) }
+    require(lines.contains("END")) { str(R.string.error_scmi_read_incomplete, emptyArray()) }
 
     return DevicePlan(
         bootId = field("BOOT"),
@@ -352,9 +414,10 @@ internal fun parsePlan(output: String, context: Context): DevicePlan {
         online = online,
         baseline = baseline,
         current = current,
-        sm8850 = sm8850,
-        estimatedScmiVoltage = sm8850 || inferPdp1Coefficient,
-        cdtFlashSupported = optionalField("CDT_FLASH_SUPPORTED")?.let { it == "1" } ?: !sm8850,
+        topology = topology,
+        planModel = model,
+        estimatedScmiVoltage = profile.estimatedScmiVoltage,
+        cdtFlashSupported = optionalField("CDT_FLASH_SUPPORTED")?.let { it == "1" } ?: !profile.strictVoltageModel,
         cdtPendingReboot = optionalField("CDT_PENDING_REBOOT") == "1",
     )
 }
@@ -365,11 +428,21 @@ internal fun parseLoadStats(
     frequencies: Map<Int, List<Int>>,
     allowExtraFrequencies: Boolean = false,
     context: Context,
+): LoadStats? = parseLoadStats(output, config, frequencies, allowExtraFrequencies) { id, args ->
+    context.localizedString(id, *args)
+}
+
+internal fun parseLoadStats(
+    output: String,
+    config: LoadConfig,
+    frequencies: Map<Int, List<Int>>,
+    allowExtraFrequencies: Boolean = false,
+    str: (Int, Array<out Any>) -> String = { id, args -> "res#$id(${args.joinToString()})" },
 ): LoadStats? {
     val lines = output.lines()
     if ("STOPPED" in lines) return null
-    require("DONE" in lines && "FINISH" in lines) { context.localizedString(R.string.error_load_incomplete) }
-    return parseLoadStatsLines(lines, config, frequencies, allowExtraFrequencies, context)
+    require("DONE" in lines && "FINISH" in lines) { str(R.string.error_load_incomplete, emptyArray()) }
+    return parseLoadStatsLines(lines, config, frequencies, allowExtraFrequencies, str)
 }
 
 private fun parseLoadStatsLines(
@@ -377,17 +450,18 @@ private fun parseLoadStatsLines(
     config: LoadConfig,
     frequencies: Map<Int, List<Int>>,
     allowExtraFrequencies: Boolean,
-    context: Context,
+    str: (Int, Array<out Any>) -> String,
 ): LoadStats {
+    val topology = config.topology
     val timeParts = lines.single { it.startsWith("TIME ") }.split(' ').drop(1).map(String::toLong)
     val elapsed = timeParts[0]
     val intWallNs = timeParts.getOrElse(1) { 0L }
     val fpWallNs = timeParts.getOrElse(2) { 0L }
-    require(elapsed > 0) { context.localizedString(R.string.error_load_duration_invalid) }
+    require(elapsed > 0) { str(R.string.error_load_duration_invalid, emptyArray()) }
 
     val cores = lines.filter { it.startsWith("CPU ") }.map { line ->
         val parts = line.split(' ')
-        require(parts.size >= 13) { context.localizedString(R.string.error_load_core_fields_incomplete) }
+        require(parts.size >= 13) { str(R.string.error_load_core_fields_incomplete, emptyArray()) }
         val workload = parts.subList(7, 13).map(String::toLong)
         CoreLoad(
             core = parts[1].toInt(),
@@ -403,24 +477,24 @@ private fun parseLoadStatsLines(
         cores.size == config.cores.size && cores.map { it.core }.toSet() == config.cores &&
             cores.sumOf { it.threads } == config.threads &&
             cores.all { it.threads > 0 && it.busyNs > 0 && it.iterations > 0 },
-    ) { context.localizedString(R.string.error_load_affinity_mismatch) }
+    ) { str(R.string.error_load_affinity_mismatch, emptyArray()) }
 
     val residency = lines.filter { it.startsWith("FREQ ") }.map { line ->
         val parts = line.split(' ')
-        Triple(domainFor(parts[1].toInt()), parts[2].toInt(), parts[3].toLong())
+        Triple(topology.domainForPolicy(parts[1].toInt()), parts[2].toInt(), parts[3].toLong())
     }.groupBy { it.first }
-    val expectedDomains = config.cores.map(::domainFor).toSet()
-    require(residency.keys == expectedDomains) { context.localizedString(R.string.error_load_freq_missing_cluster) }
+    val expectedDomains = config.activeDomains
+    require(residency.keys == expectedDomains) { str(R.string.error_load_freq_missing_cluster, emptyArray()) }
 
     val limits = lines.filter { it.startsWith("LIMIT ") }.map { line ->
         val p = line.split(' ').drop(1).map(String::toInt)
         require(
             p.size == 6 && p[2] in 1..p[3] && p[3] <= p[1] &&
                 p[4] in 1..p[5] && p[5] <= p[1],
-        ) { context.localizedString(R.string.error_load_limit_invalid) }
+        ) { str(R.string.error_load_limit_invalid, emptyArray()) }
         p
-    }.associateBy { domainFor(it[0]) }
-    require(limits.keys == expectedDomains) { context.localizedString(R.string.error_load_limit_missing_cluster) }
+    }.associateBy { topology.domainForPolicy(it[0]) }
+    require(limits.keys == expectedDomains) { str(R.string.error_load_limit_missing_cluster, emptyArray()) }
 
     val profiles = residency.mapValues { (domain, entries) ->
         val dwell = entries.associate { it.second to it.third }
@@ -429,7 +503,7 @@ private fun parseLoadStatsLines(
         require(
             entries.size == dwell.size && matching &&
                 dwell.values.all { it >= 0 } && dwell.values.sum() > 0,
-        ) { context.localizedString(R.string.error_load_freq_mismatch) }
+        ) { str(R.string.error_load_freq_mismatch, emptyArray()) }
         val limit = limits.getValue(domain)
         PolicyLoad(limit[2], limit[3], limit[4], limit[5], dwell)
     }

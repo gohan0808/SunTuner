@@ -394,10 +394,7 @@ private fun TunerApp(
                 }
                 Box(Modifier.weight(1f)) {
                     if (tab == 0) {
-                        val showRailErrors = android.os.Build.VERSION.SDK_INT >= 31 &&
-                            android.os.Build.SOC_MODEL.uppercase() in setOf(
-                                "SM8750", "SM8750P", "SM8845", "SM8850", "SM8850P",
-                            )
+                        val showRailErrors = PlatformProfile.currentDevice().supportsCprRails
                         VoltageScreen(
                             state = state,
                             onRefresh = onRefresh,

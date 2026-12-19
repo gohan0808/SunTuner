@@ -1,4 +1,5 @@
 #define _GNU_SOURCE
+#include <dirent.h>
 #include <errno.h>
 #include <inttypes.h>
 #include <linux/perf_event.h>
@@ -21,6 +22,7 @@
 
 enum {
     CORE_COUNT = 8,
+    MAX_POLICIES = 8,
     MAX_THREADS = 32,
     MAX_POINTS = 256,
     INT_LANES = 16,
@@ -37,7 +39,11 @@ enum {
 };
 enum workload_kind { WORKLOAD_INT = 0, WORKLOAD_FP = 1, WORKLOAD_MIXED = 2 };
 static const uint64_t half_second = 500000000;
-static const unsigned policies[] = {0, 6};
+
+struct discovered_policy {
+    unsigned id;
+    unsigned long core_mask;
+};
 
 struct worker {
     pthread_t thread;
@@ -348,6 +354,56 @@ static unsigned read_policy(unsigned policy, const char *attribute) {
     return value;
 }
 
+static unsigned long read_policy_core_mask(unsigned policy) {
+    static const char *const attrs[] = {"related_cpus", "affected_cpus"};
+    char path[160];
+    for (unsigned a = 0; a < 2; ++a) {
+        snprintf(path, sizeof(path), "/sys/devices/system/cpu/cpufreq/policy%u/%s", policy, attrs[a]);
+        FILE *file = fopen(path, "r");
+        if (!file) continue;
+        unsigned long cmask = 0;
+        unsigned cpu = 0;
+        while (fscanf(file, "%u", &cpu) == 1) {
+            if (cpu < CORE_COUNT) cmask |= (1UL << cpu);
+        }
+        fclose(file);
+        if (cmask) return cmask;
+    }
+    return 0;
+}
+
+static unsigned discover_policies(struct discovered_policy out[MAX_POLICIES]) {
+    unsigned count = 0;
+    DIR *dir = opendir("/sys/devices/system/cpu/cpufreq");
+    if (dir) {
+        struct dirent *ent;
+        while ((ent = readdir(dir)) != NULL && count < MAX_POLICIES) {
+            if (strncmp(ent->d_name, "policy", 6) != 0) continue;
+            long id = read_arg(ent->d_name + 6);
+            if (id < 0 || id >= CORE_COUNT) continue;
+            unsigned long cmask = read_policy_core_mask((unsigned) id);
+            if (!cmask) cmask = (1UL << (unsigned) id);
+            out[count++] = (struct discovered_policy){.id = (unsigned) id, .core_mask = cmask};
+        }
+        closedir(dir);
+    }
+    for (unsigned i = 0; i < count; ++i) {
+        for (unsigned j = i + 1; j < count; ++j) {
+            if (out[j].id < out[i].id) {
+                struct discovered_policy tmp = out[i];
+                out[i] = out[j];
+                out[j] = tmp;
+            }
+        }
+    }
+    if (count == 0) {
+        out[0] = (struct discovered_policy){.id = 0, .core_mask = 0x3fUL};
+        out[1] = (struct discovered_policy){.id = 6, .core_mask = 0xc0UL};
+        count = 2;
+    }
+    return count;
+}
+
 static void sample_policy(unsigned policy, struct policy_sample *sample) {
     unsigned floor = read_policy(policy, "scaling_min_freq");
     unsigned limit = read_policy(policy, "scaling_max_freq");
@@ -458,17 +514,22 @@ int main(int argc, char *argv[]) {
             valid = false;
         }
     }
-    bool use_policy[] = {(mask & 0x3f) != 0, (mask & 0xc0) != 0};
-    struct range before[2][MAX_POINTS], after[2][MAX_POINTS];
-    unsigned point_count[2] = {0};
-    struct policy_sample samples[2] = {0};
-    for (unsigned i = 0; valid && i < 2; ++i) {
+    struct discovered_policy discovered[MAX_POLICIES] = {0};
+    unsigned policy_count = discover_policies(discovered);
+    bool use_policy[MAX_POLICIES] = {0};
+    for (unsigned i = 0; i < policy_count; ++i) {
+        use_policy[i] = (((unsigned long) mask) & discovered[i].core_mask) != 0;
+    }
+    struct range before[MAX_POLICIES][MAX_POINTS], after[MAX_POLICIES][MAX_POINTS];
+    unsigned point_count[MAX_POLICIES] = {0};
+    struct policy_sample samples[MAX_POLICIES] = {0};
+    for (unsigned i = 0; valid && i < policy_count; ++i) {
         if (!use_policy[i]) continue;
-        samples[i].nominal_max = read_policy(policies[i], "cpuinfo_max_freq");
-        sample_policy(policies[i], &samples[i]);
-        point_count[i] = read_residency(policies[i], before[i]);
+        samples[i].nominal_max = read_policy(discovered[i].id, "cpuinfo_max_freq");
+        sample_policy(discovered[i].id, &samples[i]);
+        point_count[i] = read_residency(discovered[i].id, before[i]);
         if (!point_count[i] || !samples[i].nominal_max || !samples[i].highest_limit) {
-            fprintf(stderr, "ERROR policy%u 频率驻留表不可用\n", policies[i]);
+            fprintf(stderr, "ERROR policy%u 频率驻留表不可用\n", discovered[i].id);
             valid = false;
         }
     }
@@ -517,17 +578,17 @@ int main(int argc, char *argv[]) {
             atomic_store_explicit(&active_kind, cur_kind, memory_order_relaxed);
         }
         if ((step % (1000 / STEP_POLL_MS)) == 0) {
-            for (unsigned i = 0; i < 2; ++i) {
+            for (unsigned i = 0; i < policy_count; ++i) {
                 if (!use_policy[i]) continue;
-                sample_policy(policies[i], &samples[i]);
-                unsigned khz = read_policy(policies[i], "cpuinfo_cur_freq");
-                printf("PROGRESS %u %u %u %u %u\n", policies[i], khz, samples[i].lowest_limit,
+                sample_policy(discovered[i].id, &samples[i]);
+                unsigned khz = read_policy(discovered[i].id, "cpuinfo_cur_freq");
+                printf("PROGRESS %u %u %u %u %u\n", discovered[i].id, khz, samples[i].lowest_limit,
                        samples[i].current_floor, samples[i].current_ceiling);
             }
             fflush(stdout);
         } else {
-            for (unsigned i = 0; i < 2; ++i) {
-                if (use_policy[i]) sample_policy(policies[i], &samples[i]);
+            for (unsigned i = 0; i < policy_count; ++i) {
+                if (use_policy[i]) sample_policy(discovered[i].id, &samples[i]);
             }
         }
     }
@@ -542,9 +603,9 @@ int main(int argc, char *argv[]) {
         else fp_wall_ns += (end_wall - phase_begin);
     }
     uint64_t elapsed = end_wall - begin;
-    for (unsigned i = 0; valid && !canceled && i < 2; ++i) {
-        if (use_policy[i] && read_residency(policies[i], after[i]) != point_count[i]) {
-            fprintf(stderr, "ERROR policy%u 频率驻留复读失败\n", policies[i]);
+    for (unsigned i = 0; valid && !canceled && i < policy_count; ++i) {
+        if (use_policy[i] && read_residency(discovered[i].id, after[i]) != point_count[i]) {
+            fprintf(stderr, "ERROR policy%u 频率驻留复读失败\n", discovered[i].id);
             valid = false;
         }
     }
@@ -565,11 +626,11 @@ int main(int argc, char *argv[]) {
         return 0;
     }
 
-    for (unsigned i = 0; i < 2; ++i) {
+    for (unsigned i = 0; i < policy_count; ++i) {
         if (!use_policy[i]) continue;
         for (unsigned j = 0; j < point_count[i]; ++j) {
             if (after[i][j].freq != before[i][j].freq || after[i][j].ticks < before[i][j].ticks) {
-                fprintf(stderr, "ERROR policy%u 烤机期间频率计数被重置\n", policies[i]);
+                fprintf(stderr, "ERROR policy%u 烤机期间频率计数被重置\n", discovered[i].id);
                 return 1;
             }
         }
@@ -615,13 +676,13 @@ int main(int argc, char *argv[]) {
                     int_ns, int_ops, have_int_cycles ? int_cycles : 0,
                     fp_ns, fp_ops, have_fp_cycles ? fp_cycles : 0);
         }
-        for (unsigned i = 0; i < 2; ++i) {
+        for (unsigned i = 0; i < policy_count; ++i) {
             if (!use_policy[i]) continue;
-            fprintf(out, "LIMIT %u %u %u %u %u %u\n", policies[i], samples[i].nominal_max,
+            fprintf(out, "LIMIT %u %u %u %u %u %u\n", discovered[i].id, samples[i].nominal_max,
                     samples[i].lowest_limit, samples[i].highest_limit,
                     samples[i].lowest_floor, samples[i].highest_floor);
             for (unsigned j = 0; j < point_count[i]; ++j) {
-                fprintf(out, "FREQ %u %u %" PRIu64 "\n", policies[i], after[i][j].freq,
+                fprintf(out, "FREQ %u %u %" PRIu64 "\n", discovered[i].id, after[i][j].freq,
                         after[i][j].ticks - before[i][j].ticks);
             }
         }

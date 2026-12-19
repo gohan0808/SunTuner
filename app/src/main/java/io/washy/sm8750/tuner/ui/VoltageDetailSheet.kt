@@ -2,6 +2,7 @@ package io.washy.sm8750.tuner.ui
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
@@ -47,12 +48,15 @@ internal fun VoltageDetailSheet(
             style = MaterialTheme.typography.titleLarge,
         )
         if (tables.size > 1) {
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
                 tables.forEach { t ->
                     FilterChip(
                         selected = t.domain == selectedTable.domain,
                         onClick = { onSelectDomain(t.domain) },
-                        label = { Text(clusterTitle(t.domain)) },
+                        label = { Text(clusterTitle(t.cluster, t.domain)) },
                     )
                 }
             }

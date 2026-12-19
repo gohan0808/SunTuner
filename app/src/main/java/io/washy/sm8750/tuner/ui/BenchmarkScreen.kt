@@ -59,13 +59,13 @@ import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import io.washy.sm8750.tuner.BENCHMARK_DURATIONS_SECONDS
 import io.washy.sm8750.tuner.BenchmarkDevice
-import io.washy.sm8750.tuner.CORE_PRESETS
+import io.washy.sm8750.tuner.CpuTopology
 import io.washy.sm8750.tuner.FrequencyMode
+import io.washy.sm8750.tuner.ModuleAvailability
 import io.washy.sm8750.tuner.Operation
 import io.washy.sm8750.tuner.R
 import io.washy.sm8750.tuner.ScreenState
 import io.washy.sm8750.tuner.WorkloadKind
-import io.washy.sm8750.tuner.domainFor
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -93,19 +93,26 @@ internal fun BenchmarkScreen(
             ?.takeUnless { it == Int.MIN_VALUE }
     }
 
+    val topology = state.topology
+    val corePresets = remember(topology) { topology.corePresets() }
+
     var advancedExpanded by rememberSaveable { mutableStateOf(false) }
     var detailsSheetOpen by rememberSaveable { mutableStateOf(false) }
 
-    val matchingPreset = remember(state.cores, online) {
-        CORE_PRESETS.firstOrNull { preset ->
+    val matchingPreset = remember(state.cores, online, corePresets) {
+        corePresets.firstOrNull { preset ->
             val avail = preset.cores.intersect(online)
             avail.isNotEmpty() && avail == state.cores
         }
     }
+    val fixedLabel = stringResource(
+        if (state.benchmarkDevice?.fixedModule == ModuleAvailability.CANDIDATE) R.string.freq_mode_fixed_trial
+        else R.string.freq_mode_fixed,
+    )
     val freqModeLabel = when (state.frequencyMode) {
         FrequencyMode.SYSTEM -> stringResource(R.string.freq_mode_system)
         FrequencyMode.MAX -> stringResource(R.string.freq_mode_max)
-        FrequencyMode.FIXED -> stringResource(R.string.freq_mode_fixed)
+        FrequencyMode.FIXED -> fixedLabel
     }
     val workloadLabel = stringResource(state.workload.labelRes)
     val threadCount = state.threads.toIntOrNull() ?: state.cores.size.coerceAtLeast(1)
@@ -145,7 +152,7 @@ internal fun BenchmarkScreen(
                                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                                 verticalArrangement = Arrangement.spacedBy(4.dp),
                             ) {
-                                for (preset in CORE_PRESETS) {
+                                for (preset in corePresets) {
                                     val available = preset.cores.any { it in online }
                                     FilterChip(
                                         selected = matchingPreset == preset,
@@ -277,6 +284,7 @@ internal fun BenchmarkScreen(
                                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
 
                                 CoreGrid(
+                                    topology = topology,
                                     online = online,
                                     selected = state.cores,
                                     editable = editable,
@@ -323,11 +331,11 @@ internal fun BenchmarkScreen(
                                         for ((mode, label) in listOf(
                                             FrequencyMode.SYSTEM to stringResource(R.string.freq_mode_system),
                                             FrequencyMode.MAX to stringResource(R.string.freq_mode_max),
-                                            FrequencyMode.FIXED to stringResource(R.string.freq_mode_fixed),
+                                            FrequencyMode.FIXED to fixedLabel,
                                         )) {
                                             FilterChip(
                                                 selected = mode == state.frequencyMode,
-                                                enabled = editable && (mode != FrequencyMode.FIXED || state.benchmarkDevice?.fixedSupported != false),
+                                                enabled = editable && (mode != FrequencyMode.FIXED || state.benchmarkDevice?.canAttemptFixed != false),
                                                 onClick = { onMode(mode) },
                                                 label = { Text(label) },
                                             )
@@ -337,12 +345,14 @@ internal fun BenchmarkScreen(
 
                                 if (state.frequencyMode == FrequencyMode.FIXED) {
                                     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                                        for (domain in state.cores.map(::domainFor).distinct().sorted()) {
+                                        for (cluster in topology.clusters) {
+                                            if (cluster.cores.none { it in state.cores }) continue
+                                            val domain = cluster.domain
                                             val levels = state.benchmarkFrequencies[domain].orEmpty()
                                             if (levels.isNotEmpty()) {
                                                 val target = config?.targets?.get(domain) ?: state.fixedFrequencies[domain] ?: levels.last()
                                                 SettingsMenu(
-                                                    label = clusterTitle(domain),
+                                                    label = clusterTitle(cluster, domain),
                                                     value = ghz(target),
                                                     choices = levels.asReversed(),
                                                     format = { level -> "${decimal(level / 1000.0)} MHz" },
@@ -454,6 +464,7 @@ internal fun BenchmarkScreen(
 
 @Composable
 private fun CoreGrid(
+    topology: CpuTopology,
     online: Set<Int>,
     selected: Set<Int>,
     editable: Boolean,
@@ -464,14 +475,14 @@ private fun CoreGrid(
         val capacity = ((maxWidth + gap) / (44.dp + gap)).toInt().coerceAtLeast(1)
         val columns = if (capacity >= 6) 6 else capacity.coerceAtMost(3)
         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            for ((domain, cores) in listOf(0 to 0..5, 1 to 6..7)) {
+            for (cluster in topology.clusters) {
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Text(
-                        clusterTitle(domain),
+                        clusterTitle(cluster, cluster.domain),
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         style = MaterialTheme.typography.labelMedium,
                     )
-                    for (row in cores.chunked(columns)) {
+                    for (row in cluster.cores.chunked(columns)) {
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(gap)) {
                             for ((index, core) in row.withIndex()) {
                                 val start = if (index == 0) 12.dp else 4.dp
@@ -611,7 +622,7 @@ private fun BenchmarkScreenPreview() {
     TunerTheme {
         BenchmarkScreen(
             state = ScreenState(
-                benchmarkDevice = BenchmarkDevice("preview", (0..7).toSet(), mapOf(1 to listOf(4_320_000)), true),
+                benchmarkDevice = BenchmarkDevice("preview", (0..7).toSet(), mapOf(1 to listOf(4_320_000)), ModuleAvailability.AVAILABLE),
                 cores = (0..7).toSet(),
                 threads = "8",
                 durationSeconds = 30,

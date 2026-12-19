@@ -7,6 +7,40 @@ import org.junit.Test
 
 class CprRailPlanTest {
     @Test
+    fun failedRefreshDiscardsPreviousOverviewAndExposesError() {
+        val overview = parseCprRailOverview("""
+            CPR_OK version=2 engine=v300 cpr_rev=2
+            RAIL id=0x101 name=CX func=2 aging=0 step_uv=4000 modes=1
+            MODE id=0x101 idx=0 corner=26 stock_hi=700 stock_lo=660 key7_hi=688 key7_lo=648
+            CPR_END elapsed_us=10
+        """.trimIndent())
+        val loading = CprRailUiState(overview = overview, loading = true)
+        assertEquals(CprRailUiState(error = "read failed"), loading.refreshFailed("read failed"))
+    }
+
+    @Test
+    fun standaloneCdtUsesBootLogAndSameBootMarker() {
+        fun state(disk: String, boot: String, pending: Boolean = false): RailKey7State {
+            val output = """
+                BOOT b1
+                CDT_DISK=$disk
+                CDT_BACKUP_STATUS=enabled_match
+                CDT_STANDALONE=1
+                BOOT_CDT=$boot
+                CDT_PENDING_REBOOT=${if (pending) 1 else 0}
+            """.trimIndent()
+            val partition = CdtCommandTrace(output, 0, null).parsePartition()
+            return resolveRailKey7State(null, partition)
+        }
+
+        assertEquals(RailKey7State.PENDING_REBOOT, state("slt_enabled", "not_found"))
+        assertEquals(RailKey7State.PENDING_REBOOT, state("slt_enabled", "applied", pending = true))
+        assertEquals(RailKey7State.ACTIVE, state("slt_enabled", "applied"))
+        assertEquals(RailKey7State.UNCONFIRMED, state("slt_enabled", "unknown"))
+        assertEquals(RailKey7State.STOCK, state("stock", "not_found"))
+    }
+
+    @Test
     fun parsesCprRailToolOutputAccurately() {
         val sample = """
             SLOT _b
@@ -104,6 +138,52 @@ class CprRailPlanTest {
         assertEquals(R.string.corner_peak, cornerMeaningRes(gfx.levels[2]))
     }
 
+    @Test
+    fun parsesSm8975AndSm8950V300OutputWithDispBxMxgAndExtendedCorners() {
+        val sample = """
+            SLOT _a
+            SOC_MODEL SM8975
+            SOC_REV 1.0
+            CPR_OK version=3 engine=v300 chip_ver=0x10000 cpr_rev=1 hash=00000000000000000000000000000000 cpr_bin_entries=142 qfprom_regions=1 elapsed_us=1420
+            RAIL id=0x112 name=BX func=2 aging=0 step_uv=4000 modes=2
+            MODE id=0x112 idx=0 corner=3 vlvl=49 stock_hi=520 stock_lo=496 key7_hi=512 key7_lo=488 slt_uv=-10000
+            MODE id=0x112 idx=1 corner=36 vlvl=418 stock_hi=900 stock_lo=868 key7_hi=888 key7_lo=856 slt_uv=-10000
+            RAIL id=0x10a name=MXG func=2 aging=0 step_uv=4000 modes=2
+            MODE id=0x10a idx=0 corner=9 vlvl=55 stock_hi=560 stock_lo=560 key7_hi=548 key7_lo=548 slt_uv=-10000
+            MODE id=0x10a idx=1 corner=41 vlvl=450 stock_hi=980 stock_lo=980 key7_hi=968 key7_lo=968 slt_uv=-10000
+            RAIL id=0x10b name=DISP_CX func=1 aging=0 step_uv=4000 modes=2
+            MODE id=0x10b idx=0 corner=25 vlvl=225 stock_hi=700 stock_lo=700 key7_hi=688 key7_lo=688 slt_uv=-10000
+            MODE id=0x10b idx=1 corner=46 vlvl=458 stock_hi=940 stock_lo=940 key7_hi=928 key7_lo=928 slt_uv=-10000
+            CPR_END elapsed_us=1510
+        """.trimIndent()
+
+        val overview = parseCprRailOverview(sample)
+        assertEquals("SM8975", overview.socModel)
+        assertEquals(3, overview.rails.size)
+
+        val bxDesc = descriptorForRail(0x112, "BX")
+        assertEquals("BX", bxDesc.code)
+        assertEquals(RailCategory.MEMORY_BUS, bxDesc.category)
+        assertEquals(R.string.rail_bx_title, bxDesc.titleRes)
+
+        val mxgDesc = descriptorForRail(0x10a, "MXG")
+        assertEquals("MXG", mxgDesc.code)
+        assertEquals(RailCategory.GPU, mxgDesc.category)
+
+        val dispDesc = descriptorForRail(0x10b, "DISP_CX")
+        assertEquals("DISP", dispDesc.code)
+        assertEquals(RailCategory.MEDIA_AI, dispDesc.category)
+        assertEquals(R.string.rail_disp_title, dispDesc.titleRes)
+
+        assertEquals("MinSVS D3", cornerTag(overview.rails[0].levels[0]))
+        assertEquals("Turbo L1.5", cornerTag(overview.rails[0].levels[1]))
+        assertEquals("LowSVS D2.5", cornerTag(overview.rails[1].levels[0]))
+        assertEquals("Turbo L3.5", cornerTag(overview.rails[1].levels[1]))
+        assertEquals("SVS L2.5", cornerTag(overview.rails[2].levels[0]))
+        assertEquals("Turbo L5.5", cornerTag(overview.rails[2].levels[1]))
+        assertEquals(R.string.corner_peak, cornerMeaningRes(overview.rails[2].levels[1]))
+    }
+
     @Test(expected = IllegalStateException::class)
     fun rejectsEmptyOrMissingHeaderOutput() {
         parseCprRailOverview("SLOT _b\n")
@@ -128,7 +208,7 @@ class CprRailPlanTest {
             cdtPendingReboot = pending,
         )
 
-        assertEquals(RailKey7State.STOCK, resolveRailKey7State(null, null))
+        assertEquals(RailKey7State.UNCONFIRMED, resolveRailKey7State(null, null))
         assertEquals(RailKey7State.STOCK, resolveRailKey7State(plan("stock", "not_found"), null))
         // Stock SM8850 / non-empty factory CDT can emit BOOT_CDT=applied while still stock
         assertEquals(RailKey7State.STOCK, resolveRailKey7State(plan("stock", "applied"), null))
@@ -136,13 +216,20 @@ class CprRailPlanTest {
         assertEquals(RailKey7State.PENDING_REBOOT, resolveRailKey7State(plan("slt_enabled", "applied", pending = true), null))
         assertEquals(RailKey7State.PENDING_REBOOT, resolveRailKey7State(plan("slt_enabled", "unknown", pending = true), null))
         assertEquals(RailKey7State.ACTIVE, resolveRailKey7State(plan("slt_enabled", "applied"), null))
-        assertEquals(RailKey7State.ACTIVE, resolveRailKey7State(plan("slt_enabled", "unknown"), null))
+        assertEquals(RailKey7State.UNCONFIRMED, resolveRailKey7State(plan("slt_enabled", "unknown"), null))
 
         // Standalone partition fallback (SM8845)
         val pendingPartition = CdtPartition("b1", "slt_enabled", "enabled_match", standalone = true, pendingReboot = true)
-        val activePartition = pendingPartition.copy(pendingReboot = false)
+        val activePartition = pendingPartition.copy(pendingReboot = false, bootCdt = "applied")
         assertEquals(RailKey7State.PENDING_REBOOT, resolveRailKey7State(null, pendingPartition))
         assertEquals(RailKey7State.ACTIVE, resolveRailKey7State(null, activePartition))
+        val applied = plan("slt_enabled", "applied")
+        assertEquals(RailKey7State.UNCONFIRMED, resolveRailKey7State(null, pendingPartition.copy(pendingReboot = false)))
+        assertEquals(RailKey7State.UNCONFIRMED, resolveRailKey7State(applied, activePartition.copy(bootId = "b2")))
+        assertEquals(RailKey7State.UNCONFIRMED, resolveRailKey7State(applied, activePartition.copy(disk = "stock")))
+        assertEquals(RailKey7State.PENDING_REBOOT, resolveRailKey7State(applied, activePartition.copy(bootCdt = "not_found")))
+        assertEquals(RailKey7State.ACTIVE, resolveRailKey7State(applied, activePartition.copy(bootCdt = "unknown")))
+        assertEquals(RailKey7State.STOCK, resolveRailKey7State(plan("empty", "unknown"), null))
     }
 
     @Test

@@ -150,6 +150,7 @@
     <string name="compat_selinux_disabled">Disabled</string>
     <string name="compat_no_root_hint">Model and kernel info retained. Check root authorization and retry.</string>
     <string name="compat_archive_hint">Saving collects active uefi, xbl, xbl_config, and readable kernel config.</string>
+    <string name="compat_archive_hint_vplan">Saving collects active uefi, xbl, xbl_config, vplan, vplan_mini, and readable kernel config.</string>
 
     <!-- Stress test & run details -->
     <string name="benchmark_title">Stress Test</string>
@@ -162,6 +163,7 @@
     <string name="benchmark_freq_mode">Freq</string>
     <string name="freq_mode_system">System</string>
     <string name="freq_mode_max">Max</string>
+    <string name="freq_mode_fixed_trial">Try fixed frequency</string>
     <string name="freq_mode_fixed">Fixed</string>
     <string name="benchmark_workload">Workload</string>
     <string name="workload_mixed">INT + FP</string>
@@ -175,6 +177,9 @@
     <string name="core_preset_all">All cores 0–7</string>
     <string name="core_preset_big">Big cores 6–7</string>
     <string name="core_preset_little">Mid/Little 0–5</string>
+    <string name="core_preset_prime">Prime 6–7</string>
+    <string name="core_preset_mid">Mid 3–5</string>
+    <string name="core_preset_little_tri">Little 0–2</string>
     <string name="core_preset_cpu6">Single CPU6</string>
     <string name="benchmark_core_offline_desc">CPU%1$d offline</string>
     <string name="benchmark_core_offline">Off</string>
@@ -197,7 +202,7 @@
     <string name="run_target_unlocked">range unlocked</string>
     <string name="run_target_suffix">target %1$s (%2$s)</string>
     <string name="run_freq_range">Min %1$s · Max %2$s</string>
-    <string name="run_cluster_avg">PDP%1$d · Avg dwell %2$s MHz%3$s</string>
+    <string name="run_cluster_avg_named">%1$s · Avg dwell %2$s MHz%3$s</string>
     <string name="run_col_core">Core</string>
     <string name="run_col_clock">MHz</string>
     <string name="run_col_busy">Busy</string>
@@ -261,6 +266,9 @@
     <string name="cdt_recovered_previous">Previous CDT restored and verified.</string>
     <string name="cdt_recovered_target">Target CDT from previous operation verified.</string>
     <string name="cdt_recovered_plan_failed">%1$s Voltage plan read failed; refresh later.</string>
+    <string name="backend_err_unsupported_soc">Tuning is unavailable for this chip. You can still run compatibility diagnostics.</string>
+    <string name="backend_err_stress_cleanup">Could not restore CPU settings after the stress test. Refresh to retry before starting another test.</string>
+    <string name="cdt_verified_status_missing">CDT verified, but the partition status could not be read. Refresh to confirm the status before rebooting.</string>
     <string name="cdt_verified_plan_missing">CDT verified, but voltage plan read failed. Refresh later.</string>
     <string name="cdt_unchanged_with_detail">CDT unchanged.\n%1$s</string>
     <string name="cdt_write_not_started">Write did not start.</string>
@@ -302,7 +310,7 @@
     <string name="error_policy_freq_invalid">Invalid system frequency table for policy%1$d</string>
     <string name="error_scmi_plan_missing">Missing SCMI plan</string>
     <string name="error_scmi_plan_incomplete">Incomplete SCMI plan</string>
-    <string name="error_sm8850_model_invalid">SM8850 SCMI voltage model verification failed</string>
+    <string name="error_scmi_model_invalid">%1$s SCMI voltage model verification failed</string>
     <string name="error_scmi_read_incomplete">Incomplete SCMI readback</string>
     <string name="error_load_incomplete">Stress test sampling did not complete</string>
     <string name="error_load_duration_invalid">Invalid stress test duration</string>
@@ -326,6 +334,7 @@
     <string name="backend_err_scmi_not_bound">SCMI PERF reader module is not bound</string>
     <string name="backend_err_module_load_failed">Failed to load %1$s (kernel %2$s)</string>
     <string name="backend_err_module_busy">Module %1$s is in use by another process</string>
+    <string name="backend_err_qos_parameters">Frequency-lock module parameters did not match. The test did not start.</string>
     <string name="backend_err_missing_qos_module">No matching frequency-lock module for this kernel</string>
     <string name="backend_err_qos_module_busy">Frequency-lock module is in use by another task</string>
     <string name="backend_err_cdt_not_found">CDT partition not found</string>
@@ -353,7 +362,7 @@
     <string name="backend_err_scmi_freq_mismatch">System frequencies do not match the SCMI plan</string>
     <string name="backend_err_policy_no_perf">policy%1$s lacks the performance governor</string>
     <string name="backend_err_policy_unsupported_freq">policy%1$s does not support %2$s kHz</string>
-    <string name="backend_err_policy_layout_mismatch">CPU cluster layout for policy%1$s does not match 6+2</string>
+    <string name="backend_err_policy_layout_mismatch">CPU cluster layout for policy%1$s does not match %2$s</string>
     <string name="backend_err_slot_changed">Active slot changed; please re-check</string>
     <string name="backend_err_no_config_gz">Kernel does not expose a readable /proc/config.gz</string>
     <string name="backend_err_scmi_before_cdt_failed">Failed to read SCMI plan; CDT write did not start</string>
@@ -370,6 +379,7 @@
     <string name="backend_err_cpr_tool_missing">Power rail parser binary is missing</string>
     <string name="backend_err_qfprom_not_found">No readable QFPROM fuse node found</string>
     <string name="backend_err_cpr_table_not_found">No matching CPR voltage table found in active XBL</string>
+    <string name="backend_err_cpr_vplan_table_not_found">No matching CPR voltage table found in active vplan partitions</string>
     <string name="backend_err_cpr_empty_result">Failed to compute any valid power rail voltage table</string>
     <string name="backend_err_xbl_partition_not_found">Partition %1$s not found</string>
     <string name="backend_err_qfprom_read_failed">Unable to read QFPROM fuses (%1$s)</string>
@@ -404,6 +414,10 @@
     <string name="rail_gfx_meaning">Powers the Adreno GPU shader core, governing gaming and graphics rendering power and thermals.</string>
     <string name="rail_gmxc_title">GPU Memory</string>
     <string name="rail_gmxc_meaning">Powers GPU internal cache and SRAM arrays.</string>
+    <string name="rail_bx_title">System Backbone</string>
+    <string name="rail_bx_meaning">Powers the SoC high-speed interconnect fabric and memory bridge, coupled with the GPU memory rail.</string>
+    <string name="rail_disp_title">Display Core</string>
+    <string name="rail_disp_meaning">Powers the dedicated display subsystem core and panel output pipeline.</string>
     <string name="rail_cx_title">SoC Digital Core</string>
     <string name="rail_cx_meaning">Powers shared SoC digital logic, interconnects, and peripheral controllers.</string>
     <string name="rail_mx_title">SoC Memory Array</string>
@@ -438,9 +452,13 @@
     <!-- Material 3 simplified UI labels -->
     <string name="voltage_more_desc">More options</string>
     <string name="voltage_cluster_little">Little cluster</string>
+    <string name="voltage_cluster_mid">Mid cluster</string>
     <string name="voltage_cluster_big">Big cluster</string>
+    <string name="voltage_cluster_prime">Prime cluster</string>
     <string name="voltage_cluster_short_little">Little</string>
+    <string name="voltage_cluster_short_mid">Mid</string>
     <string name="voltage_cluster_short_big">Big</string>
+    <string name="voltage_cluster_short_prime">Prime</string>
     <string name="voltage_cluster_generic">Cluster %1$d</string>
     <string name="voltage_section_clusters">Cluster details</string>
     <string name="voltage_cluster_meta">%1$s–%2$s GHz · %3$d pts</string>
@@ -453,6 +471,7 @@
     <string name="rails_pill_pending">Written · Reboot to apply</string>
     <string name="rails_pill_active">Active · %1$d/%2$d rails</string>
     <string name="rails_sheet_state_stock">Stock</string>
+    <string name="rails_state_unconfirmed">Activation unconfirmed</string>
     <string name="rails_sheet_state_pending">Pending reboot</string>
     <string name="rails_sheet_state_active">Active</string>
     <string name="rails_sheet_meta_with_state">%1$s · %2$d levels · %3$s · %4$s</string>
@@ -462,6 +481,8 @@
     <string name="rail_ebi_short">DDR memory controller &amp; PHY</string>
     <string name="rail_gfx_short">Adreno GPU shader core</string>
     <string name="rail_gmxc_short">GPU internal cache &amp; SRAM</string>
+    <string name="rail_bx_short">High-speed SoC fabric &amp; memory bridge</string>
+    <string name="rail_disp_short">Display pipeline &amp; panel interface</string>
     <string name="rail_cx_short">SoC digital logic &amp; buses</string>
     <string name="rail_mx_short">SoC internal SRAM arrays</string>
     <string name="rail_mxc_short">Dedicated cache &amp; memory core</string>

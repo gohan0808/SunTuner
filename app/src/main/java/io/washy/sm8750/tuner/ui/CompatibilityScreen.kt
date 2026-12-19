@@ -187,7 +187,10 @@ internal fun CompatibilityScreen(
                         }
                         if (report.rootCollected) {
                             Text(
-                                stringResource(R.string.compat_archive_hint),
+                                stringResource(
+                                    if (report.hasVplanPartitions) R.string.compat_archive_hint_vplan
+                                    else R.string.compat_archive_hint,
+                                ),
                                 style = MaterialTheme.typography.bodySmall,
                             )
                         }

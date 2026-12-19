@@ -43,6 +43,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import io.washy.sm8750.tuner.BaselineSource
+import io.washy.sm8750.tuner.ClusterRole
+import io.washy.sm8750.tuner.ClusterSpec
 import io.washy.sm8750.tuner.CprRailUiState
 import io.washy.sm8750.tuner.DevicePlan
 import io.washy.sm8750.tuner.Level
@@ -88,7 +90,7 @@ internal fun VoltageScreen(
     var sheetDomain by rememberSaveable { mutableStateOf<Int?>(null) }
     var selectedRailId by rememberSaveable { mutableStateOf<Int?>(null) }
 
-    val key7State = if (state.cdtUncertain) RailKey7State.STOCK else resolveRailKey7State(device, partition)
+    val key7State = if (state.cdtUncertain) RailKey7State.UNCONFIRMED else resolveRailKey7State(device, partition)
 
     if (confirmEnable) {
         AlertDialog(
@@ -146,16 +148,19 @@ internal fun VoltageScreen(
         PlanState.CDT_WRITTEN, PlanState.CDT_RECOVERY_REQUIRED, PlanState.EXTERNAL_RUNTIME -> true
         PlanState.CORRUPT_CDT, null -> !state.cdtUncertain && partition?.canRestore == true
     }
+    val topology = state.topology
     val comparisonBaseline = device?.takeIf {
         !showPower && !it.cdtPendingReboot && it.baselineSource == BaselineSource.PERSISTED &&
             (it.state == PlanState.CDT_WRITTEN || it.state == PlanState.EXTERNAL_RUNTIME)
     }?.baseline
-    val tables = remember(currentLevels, comparisonBaseline) {
+    val tables = remember(currentLevels, comparisonBaseline, topology) {
         val stockByDomain = comparisonBaseline.orEmpty().groupBy(Level::domain)
-        currentLevels.groupBy(Level::domain).toSortedMap().map { (domain, levels) ->
-            val baseline = stockByDomain[domain].orEmpty().filter { it.millivolts != null }.associateBy(Level::khz)
-            VoltageTable(domain, levels.sortedByDescending(Level::khz), baseline)
-        }
+        currentLevels.groupBy(Level::domain).entries
+            .sortedBy { (domain, _) -> topology.orderIndexForDomain(domain) }
+            .map { (domain, levels) ->
+                val baseline = stockByDomain[domain].orEmpty().filter { it.millivolts != null }.associateBy(Level::khz)
+                VoltageTable(domain, topology.clusterForDomain(domain), levels.sortedByDescending(Level::khz), baseline)
+            }
     }
 
     Column(modifier.fillMaxSize()) {
@@ -244,17 +249,19 @@ internal fun VoltageScreen(
 
             if (systemFrequencies.isNotEmpty()) {
                 item(key = "system_freqs") {
-                    val entries = systemFrequencies.toSortedMap().entries.toList()
+                    val entries = systemFrequencies.entries
+                        .sortedBy { (domain, _) -> topology.orderIndexForDomain(domain) }
                     Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
                         GroupSectionLabel(stringResource(R.string.voltage_section_clusters))
                         entries.forEachIndexed { index, (domain, frequencies) ->
+                            val cluster = topology.clusterForDomain(domain)
                             Surface(
                                 modifier = Modifier.fillMaxWidth(),
                                 shape = listSegmentShape(index, entries.size),
                                 color = MaterialTheme.colorScheme.surfaceContainer,
                             ) {
                                 Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                    Text(clusterTitle(domain), style = MaterialTheme.typography.titleSmall)
+                                    Text(clusterTitle(cluster, domain), style = MaterialTheme.typography.titleSmall)
                                     Text(
                                         frequencies.asReversed().joinToString(" · ") { decimal(it / 1000.0) } + " MHz",
                                         style = MaterialTheme.typography.bodySmall.tabular(),
@@ -339,7 +346,15 @@ internal fun VoltageScreen(
     }
 }
 
-internal data class VoltageTable(val domain: Int, val levels: List<Level>, val baseline: Map<Int, Level>) {
+internal data class VoltageTable(
+    val domain: Int,
+    val cluster: ClusterSpec?,
+    val levels: List<Level>,
+    val baseline: Map<Int, Level>,
+) {
+    val role: ClusterRole
+        get() = cluster?.role ?: if (domain == 0) ClusterRole.LITTLE else ClusterRole.BIG
+
     val maxDropMv: Int?
         get() = levels.mapNotNull { lvl ->
             val cur = lvl.millivolts ?: return@mapNotNull null
@@ -354,18 +369,22 @@ internal data class VoltageTable(val domain: Int, val levels: List<Level>, val b
 }
 
 @Composable
-internal fun clusterTitle(domain: Int): String = when (domain) {
-    0 -> stringResource(R.string.voltage_cluster_little)
-    1 -> stringResource(R.string.voltage_cluster_big)
-    else -> stringResource(R.string.voltage_cluster_generic, domain)
-}
+internal fun clusterTitle(cluster: ClusterSpec?, domain: Int): String =
+    if (cluster != null) stringResource(cluster.role.titleRes)
+    else when (domain) {
+        0 -> stringResource(R.string.voltage_cluster_little)
+        1 -> stringResource(R.string.voltage_cluster_big)
+        else -> stringResource(R.string.voltage_cluster_generic, domain)
+    }
 
 @Composable
-internal fun clusterShortLabel(domain: Int): String = when (domain) {
-    0 -> stringResource(R.string.voltage_cluster_short_little)
-    1 -> stringResource(R.string.voltage_cluster_short_big)
-    else -> "C$domain"
-}
+internal fun clusterShortLabel(cluster: ClusterSpec?, domain: Int): String =
+    if (cluster != null) stringResource(cluster.role.shortLabelRes)
+    else when (domain) {
+        0 -> stringResource(R.string.voltage_cluster_short_little)
+        1 -> stringResource(R.string.voltage_cluster_short_big)
+        else -> "C$domain"
+    }
 
 @Composable
 private fun VoltagePrimaryAction(
@@ -449,7 +468,7 @@ private fun ClusterSummaryRow(
     shape: RoundedCornerShape,
     onClick: () -> Unit,
 ) {
-    val accent = voltageClusterColor(table.domain)
+    val accent = voltageClusterColor(table.role)
     val drop = if (showPower) null else table.maxDropMv
     val trailingText = when {
         drop != null -> stringResource(R.string.voltage_max_drop, drop)
@@ -478,7 +497,7 @@ private fun ClusterSummaryRow(
             )
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Text(
-                    text = clusterTitle(table.domain),
+                    text = clusterTitle(table.cluster, table.domain),
                     style = MaterialTheme.typography.titleSmall,
                 )
                 Text(

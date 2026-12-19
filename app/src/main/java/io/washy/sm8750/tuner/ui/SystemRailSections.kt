@@ -115,6 +115,7 @@ internal fun LazyListScope.systemRailSections(
                         overview.affectedRailCount,
                         overview.rails.size,
                     ) to Tone.POSITIVE
+                    RailKey7State.UNCONFIRMED -> stringResource(R.string.rails_state_unconfirmed) to Tone.WARNING
                     RailKey7State.PENDING_REBOOT -> stringResource(R.string.rails_pill_pending) to Tone.WARNING
                     RailKey7State.STOCK -> stringResource(R.string.rails_pill_stock, overview.rails.size) to Tone.NEUTRAL
                 }

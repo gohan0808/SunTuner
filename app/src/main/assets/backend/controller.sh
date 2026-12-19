@@ -58,8 +58,8 @@ restore_governors() {
 set_performance() {
     local mask=$1 policy dir governor bits
     : > "$work/governors"
-    for policy in 0 6; do
-        if [ "$policy" = 0 ]; then bits=63; else bits=192; fi
+    for policy in $(platform_policies); do
+        bits=$(policy_mask "$policy")
         [ "$((mask & bits))" -ne 0 ] || continue
         dir="$cpu/cpufreq/policy$policy"
         grep -qw performance "$dir/scaling_available_governors" || die "policy$policy 缺少 performance 调速器"
@@ -87,18 +87,50 @@ restore_frequency_lock() {
     rm -- "$journal"
 }
 
+restore_stress_settings() {
+    local failed=0
+    restore_governors || failed=1
+    restore_frequency_lock || failed=1
+    [ "$failed" = 0 ] || {
+        printf 'ERROR 烤机设置恢复失败，请刷新重试\n' >&2
+        return 1
+    }
+}
+
+target_khz_for_domain() {
+    local spec=$1 want=$2 old_ifs=$IFS item dom khz found=0
+    IFS=,
+    for item in $spec; do
+        IFS=$old_ifs
+        case "$item" in
+            "$want":*)
+                khz=${item#*:}
+                printf '%s\n' "$khz"
+                found=1
+                break ;;
+        esac
+    done
+    IFS=$old_ifs
+    [ "$found" = 1 ] || printf '0\n'
+}
+
 lock_frequencies() {
-    local mask=$1 freq0=$2 freq1=$3 policy bits khz
-    for policy in 0 6; do
-        if [ "$policy" = 0 ]; then bits=63; khz=$freq0; else bits=192; khz=$freq1; fi
+    local mask=$1 spec=$2 policy bits dom khz range qos_targets= freq0=0 freq1=0
+    for policy in $(platform_policies); do
+        bits=$(policy_mask "$policy")
+        dom=$(policy_scmi_domain "$policy")
+        khz=$(target_khz_for_domain "$spec" "$dom")
         if [ "$((mask & bits))" = 0 ]; then
             [ "$khz" = 0 ] || die "未选中 policy$policy 的核心"
         else
             case "$khz" in [1-9][0-9][0-9][0-9][0-9][0-9]|[1-9][0-9][0-9][0-9][0-9][0-9][0-9]) ;; *) die "锁频值无效" ;; esac
             if ! grep -qw "$khz" "$cpu/cpufreq/policy$policy/scaling_available_frequencies"; then
-                uses_sysfs_frequencies && sm8850_boost_frequencies "$policy" | grep -qx "$khz" ||
+                uses_sysfs_frequencies && policy_boost_frequencies "$policy" | grep -qx "$khz" ||
                     die "policy$policy 不支持 $khz kHz"
             fi
+            range=$(policy_range "$policy")
+            qos_targets=${qos_targets:+$qos_targets,}$range:$khz
+            if [ "$dom" = 0 ]; then freq0=$khz; elif [ "$dom" = 1 ]; then freq1=$khz; fi
         fi
     done
     [ ! -d "$modules/sm8750_stress_qos" ] || die "已有其他任务正在使用锁频模块"
@@ -106,7 +138,29 @@ lock_frequencies() {
     local asset
     asset=$(kernel_module_asset stress-qos) || die "当前内核缺少匹配的锁频模块"
     cp "$bundle/$asset" "$work/sm8750_stress_qos.ko"
-    load_owned sm8750_stress_qos "pdp0_khz=$freq0" "pdp1_khz=$freq1"
+    if is_sm89xx; then
+        set -- "targets=$qos_targets"
+    else
+        set -- "pdp0_khz=$freq0" "pdp1_khz=$freq1"
+    fi
+    if ! module_trial; then
+        load_owned sm8750_stress_qos "$@"
+        return 0
+    fi
+
+    # QoS has no read-only probe. Only try it for an explicit fixed run.
+    local params="$modules/sm8750_stress_qos/parameters" arg
+    if ! insmod "$work/sm8750_stress_qos.ko" "$@"; then
+        rm -f -- "$session/stress-qos"
+        printf 'QOS_CANDIDATE_FAILED\n' >&2
+        die "加载 sm8750_stress_qos 失败（当前内核 $(uname -r)）"
+    fi
+    for arg in "$@"; do
+        if [ "$(cat "$params/${arg%%=*}" 2>/dev/null)" != "${arg#*=}" ]; then
+            printf 'QOS_CANDIDATE_FAILED\n' >&2
+            die "锁频模块参数校验失败"
+        fi
+    done
 }
 
 cleanup() {
@@ -120,8 +174,7 @@ cleanup() {
     if [ -n "$work" ] && [ -e "$work/pvc.owned" ] && [ -d "$modules/sm8750_pvc_corr_ro" ]; then
         rmmod sm8750_pvc_corr_ro || { printf 'ERROR PVC 采样模块卸载失败\n' >&2; rc=1; }
     fi
-    restore_governors || { printf 'ERROR 调速器恢复失败，刷新时会重新尝试\n' >&2; rc=1; }
-    restore_frequency_lock || { printf 'ERROR 临时频率上限清理失败，刷新时会重新尝试\n' >&2; rc=1; }
+    restore_stress_settings || rc=1
     unload_scmi_module || { printf 'ERROR SCMI 读表模块卸载失败\n' >&2; rc=1; }
     if [ "$owned_observer" = 1 ] && [ -d "$modules/sm8750_acd_observer" ]; then
         rmmod sm8750_acd_observer || { printf 'ERROR ACD 状态探针卸载失败\n' >&2; rc=1; }
@@ -130,39 +183,124 @@ cleanup() {
     exit "$rc"
 }
 
-is_sm8850() {
+soc_family() {
     case "$(getprop ro.soc.model)" in
-        [sS][mM]8850|[sS][mM]8850[pP]) return 0 ;;
+        [sS][mM]8750) printf 'SM8750\n' ;;
+        [sS][mM]8750[pP]) printf 'SM8750P\n' ;;
+        [sS][mM]8845) printf 'SM8845\n' ;;
+        [sS][mM]8850|[sS][mM]8850[pP]) printf 'SM8850\n' ;;
+        [sS][mM]8950|[sS][mM]8950[pP]) printf 'SM8950\n' ;;
+        [sS][mM]8975|[sS][mM]8975[pP]) printf 'SM8975\n' ;;
+        *) getprop ro.soc.model ;;
+    esac
+}
+
+supported_soc() {
+    case "$(soc_family)" in
+        SM8750|SM8750P|SM8845|SM8850|SM8950|SM8975) return 0 ;;
         *) return 1 ;;
     esac
 }
 
-is_sm8845() {
-    case "$(getprop ro.soc.model)" in
-        [sS][mM]8845) return 0 ;;
+is_sm8850() { [ "$(soc_family)" = SM8850 ]; }
+is_sm8845() { [ "$(soc_family)" = SM8845 ]; }
+is_sm8750p() { [ "$(soc_family)" = SM8750P ]; }
+is_sm89xx() {
+    case "$(soc_family)" in
+        SM8950|SM8975) return 0 ;;
         *) return 1 ;;
     esac
 }
 
-is_sm8750p() {
-    case "$(getprop ro.soc.model)" in
-        [sS][mM]8750[pP]) return 0 ;;
-        *) return 1 ;;
-    esac
+uses_sysfs_frequencies() { is_sm8850 || is_sm8845 || is_sm8750p || is_sm89xx; }
+
+standalone_cdt_mode() {
+    is_sm8845 && return 0
+    # An optional reader must not turn a previously standalone CDT operation
+    # into a mandatory cross-generation module load.
+    if is_sm89xx && { module_trial || ! kernel_module_asset qcom-scmi-ro >/dev/null 2>&1; }; then
+        return 0
+    fi
+    return 1
 }
 
-uses_sysfs_frequencies() { is_sm8850 || is_sm8845 || is_sm8750p; }
+platform_policies() {
+    if is_sm89xx; then printf '%s\n' '0 3 6'; else printf '%s\n' '0 6'; fi
+}
 
 policy_cores() {
-    case "$1" in
-        0) printf '%s\n' '0 1 2 3 4 5' ;;
-        6) printf '%s\n' '6 7' ;;
-    esac
+    if is_sm89xx; then
+        case "$1" in
+            0) printf '%s\n' '0 1 2' ;;
+            3) printf '%s\n' '3 4 5' ;;
+            6) printf '%s\n' '6 7' ;;
+        esac
+    else
+        case "$1" in
+            0) printf '%s\n' '0 1 2 3 4 5' ;;
+            6) printf '%s\n' '6 7' ;;
+        esac
+    fi
+}
+
+policy_range() {
+    if is_sm89xx; then
+        case "$1" in
+            0) printf '0-2\n' ;;
+            3) printf '3-5\n' ;;
+            6) printf '6-7\n' ;;
+        esac
+    else
+        case "$1" in
+            0) printf '0-5\n' ;;
+            6) printf '6-7\n' ;;
+        esac
+    fi
+}
+
+policy_mask() {
+    if is_sm89xx; then
+        case "$1" in
+            0) printf '7\n' ;;
+            3) printf '56\n' ;;
+            6) printf '192\n' ;;
+        esac
+    else
+        case "$1" in
+            0) printf '63\n' ;;
+            6) printf '192\n' ;;
+        esac
+    fi
+}
+
+policy_scmi_domain() {
+    if is_sm89xx; then
+        case "$1" in
+            0) printf '1\n' ;;
+            3) printf '2\n' ;;
+            6) printf '0\n' ;;
+        esac
+    else
+        case "$1" in
+            0) printf '0\n' ;;
+            6) printf '1\n' ;;
+        esac
+    fi
+}
+
+topology_line() {
+    local policy out=
+    for policy in $(platform_policies); do
+        out="${out:+$out }$(policy_scmi_domain "$policy"):$policy:$(policy_range "$policy")"
+    done
+    printf 'TOPOLOGY %s\n' "$out"
 }
 
 check_cpu_policy() {
+    local layout=6+2
+    if is_sm89xx; then layout=3+3+2; fi
     [ "$(cat "$cpu/cpufreq/policy$1/related_cpus" 2>/dev/null)" = "$(policy_cores "$1")" ] ||
-        die "policy$1 的 CPU 簇布局与 6+2 适配不匹配"
+        die "policy$1 的 CPU 簇布局与 $layout 适配不匹配"
 }
 
 kernel_page_size() {
@@ -179,16 +317,63 @@ kernel_page_size() {
     esac
 }
 
+# Allow numeric GKI generations only within the platform's kernel and Android line.
+gki_generation() {
+    uname -r | awk -F- -v version="$1" -v android="$2" '
+        $1 ~ /^6[.][0-9]+[.][0-9]+$/ && index($1, version ".") == 1 &&
+            $2 == android && $3 ~ /^(0|[1-9][0-9]*)$/ {
+            print $3
+            found = 1
+        }
+        END { if (!found) exit 1 }
+    '
+}
+
+# Preserve vendor patch suffixes accepted before numeric GKI trials.
+sm8850_generation() {
+    case "$(uname -r)" in
+        6.12.*-android16-5-*) echo 5 ;;
+        6.12.*-android16-6-*) echo 6 ;;
+        *) gki_generation 6.12 android16 ;;
+    esac
+}
+
+sm89xx_module_kind() {
+    case "$(uname -r)" in
+        6.18.*-android17-5-*) echo exact ;;
+        *)
+            gki_generation 6.18 android17 >/dev/null || return 1
+            echo candidate ;;
+    esac
+}
+
+module_trial() {
+    local generation
+    if is_sm89xx; then
+        [ "$(sm89xx_module_kind)" = candidate ]
+    elif is_sm8850; then
+        generation=$(sm8850_generation) || return 1
+        [ "$generation" != 5 ] && [ "$generation" != 6 ]
+    else
+        return 1
+    fi
+}
+
 kernel_module_asset() {
     local name=$1 directory=sm8750 pages
-    if is_sm8850; then
+    if is_sm89xx; then
         pages=$(kernel_page_size) || return 1
         [ "$pages" = 4096 ] || return 1
-        directory=sm8850/android16-6-4k
-        case "$(uname -r)" in
-            6.12.*-android16-5-*)
-                directory=sm8850/android16-5-4k
-                ;;
+        sm89xx_module_kind >/dev/null || return 1
+        directory=sm89xx/android17-5-4k
+    elif is_sm8850; then
+        pages=$(kernel_page_size) || return 1
+        [ "$pages" = 4096 ] || return 1
+        local generation
+        generation=$(sm8850_generation) || return 1
+        case "$generation" in
+            [0-5]) directory=sm8850/android16-5-4k ;;
+            *) directory=sm8850/android16-6-4k ;;
         esac
     elif is_sm8845; then
         [ "$name" = qcom-scmi-ro ] || return 1
@@ -207,18 +392,20 @@ kernel_module_asset() {
         esac
         pages=$(kernel_page_size) || return 1
         [ "$pages" = 4096 ] || return 1
+    elif [ "$(soc_family)" != SM8750 ]; then
+        return 1
     fi
     local asset="modules/$directory/$name.ko"
     [ -r "$bundle/$asset" ] || return 1
     printf '%s\n' "$asset"
 }
 
-sm8850_cdt_ready() {
+baseline_gated_cdt_ready() {
     [ "$state" = STOCK_UNMODIFIED ] && stock_baseline_candidate || return 1
     [ "$cdt_layout_can_enable" = 1 ]
 }
 
-sm8850_boost_frequencies() {
+policy_boost_frequencies() {
     local dir="$cpu/cpufreq/policy$1" max points freq
     [ -r "$dir/scaling_boost_frequencies" ] || return 0
     max=$(cat "$dir/cpuinfo_max_freq" 2>/dev/null) || return 0
@@ -232,7 +419,9 @@ sm8850_boost_frequencies() {
 }
 
 online_policies() {
-    printf '%s\n' "$1" | awk -F, '
+    local tri=0
+    if is_sm89xx; then tri=1; fi
+    printf '%s\n' "$1" | awk -F, -v tri="$tri" '
         {
             for (i = 1; i <= NF; i++) {
                 if ($i !~ /^[0-7](-[0-7])?$/) exit 1
@@ -240,12 +429,19 @@ online_policies() {
                 first = range[1] + 0
                 last = n == 2 ? range[2] + 0 : first
                 if (first > last) exit 1
-                if (first < 6) policy0 = 1
-                if (last >= 6) policy6 = 1
+                if (tri) {
+                    if (first <= 2 && last >= 0) policy0 = 1
+                    if (first <= 5 && last >= 3) policy3 = 1
+                    if (first <= 7 && last >= 6) policy6 = 1
+                } else {
+                    if (first < 6) policy0 = 1
+                    if (last >= 6) policy6 = 1
+                }
             }
             if (policy0) print 0
+            if (policy3) print 3
             if (policy6) print 6
-            if (!policy0 && !policy6) exit 1
+            if (!policy0 && !policy3 && !policy6) exit 1
         }
     '
 }
@@ -257,7 +453,7 @@ policy_frequencies() {
         frequencies=$(cat "$cpu/cpufreq/policy$policy/scaling_available_frequencies" 2>/dev/null) &&
             [ -n "$frequencies" ] ||
             die "无法读取 policy$policy 频点表"
-        boost=$(sm8850_boost_frequencies "$policy" | tr '\n' ' ')
+        boost=$(policy_boost_frequencies "$policy" | tr '\n' ' ')
         printf 'POLICY %s %s %s\n' "$policy" "$frequencies" "$boost"
     done
 }
@@ -283,16 +479,30 @@ cpu_frequencies() {
 read_frequencies() {
     uses_sysfs_frequencies || die "当前平台未启用系统频点读取"
     printf 'BOOT %s\n' "$(cat "$boot_file")"
-    if kernel_module_asset stress-qos >/dev/null; then printf 'FIXED 1\n'; else printf 'FIXED 0\n'; fi
-    if kernel_module_asset qcom-scmi-ro >/dev/null; then printf 'VOLTAGE 1\n'; else printf 'VOLTAGE 0\n'; fi
+    printf 'PLAN_MODEL %s\n' "$(soc_family)"
+    topology_line
+    local available=1
+    if module_trial; then available=candidate; fi
+    if kernel_module_asset stress-qos >/dev/null; then printf 'FIXED %s\n' "$available"; else printf 'FIXED 0\n'; fi
+    if kernel_module_asset qcom-scmi-ro >/dev/null; then printf 'VOLTAGE %s\n' "$available"; else printf 'VOLTAGE 0\n'; fi
     cpu_frequencies
+}
+
+# Only a trial read can lose voltage data without invalidating a CPU run.
+# cleanup overrides 42 with 1 if unloading or restoration fails.
+scmi_error() {
+    if [ "$action" = read ] && module_trial; then
+        printf 'ERROR %s\n' "$*" >&2
+        exit 42
+    fi
+    die "$@"
 }
 
 check_firmware() {
     [ "$(id -u)" = 0 ] || die "需要 Root 权限"
     case "$action" in
         cdt_backup|cdt_status|cdt_recover|cdt_restore|cdt_export_enabled) return 0 ;;
-        cdt_enable) if is_sm8845; then return 0; fi ;;
+        cdt_enable) if standalone_cdt_mode; then return 0; fi ;;
     esac
     if ! uses_sysfs_frequencies; then
         [ -d "$cpu/cpufreq/policy0" ] && [ -d "$cpu/cpufreq/policy6" ] ||
@@ -300,7 +510,7 @@ check_firmware() {
     fi
     case "$action" in
         read|cdt_enable)
-            [ -d /sys/bus/scmi_protocol ] || die "缺少 /sys/bus/scmi_protocol 接口" ;;
+            [ -d /sys/bus/scmi_protocol ] || scmi_error "缺少 /sys/bus/scmi_protocol 接口" ;;
     esac
 }
 
@@ -315,7 +525,7 @@ plan() {
     local driver=qcom-scmi-ro
     if [ "$owned_plan" = sm8750_scmi_plan_ro ]; then driver=sm8750-scmi-plan-ro; fi
     set -- /sys/bus/scmi_protocol/drivers/"$driver"/*/snapshot
-    [ "$#" = 1 ] && [ -r "$1" ] || die "SCMI PERF 读表模块未绑定"
+    [ "$#" = 1 ] && [ -r "$1" ] || scmi_error "SCMI PERF 读表模块未绑定"
     cat "$1"
 }
 
@@ -334,6 +544,7 @@ prepare_cdt_tool() {
 
 probe_apns_slot() {
     apns_slot=unknown
+    [ "$(soc_family)" = SM8750 ] || return 0
     [ -r "$bundle/modules/sm8750/acd-observer.ko" ] || return 0
     [ ! -d "$modules/sm8750_acd_observer" ] || return 0
     cp "$bundle/modules/sm8750/acd-observer.ko" "$work/sm8750_acd_observer.ko"
@@ -430,16 +641,16 @@ maybe_persist_stock_baseline() {
     stock_baseline_candidate || return 0
     case "$boot_cdt:$action" in
         not_found:*|unknown:cdt_enable) ;;
-        applied:cdt_enable) is_sm8850 || is_sm8750p || is_sm8845 || return 0 ;;
+        applied:cdt_enable) uses_sysfs_frequencies || return 0 ;;
         *) return 0 ;;
     esac
     plan_frequencies "$plan_file" >/dev/null || return 0
-    if { printf '# boot_id=%s\n' "$boot" && grep '^[01],' "$plan_file"; } > "$candidate" &&
+    if { printf '# boot_id=%s\n' "$boot" && grep -E '^[0-9]+,' "$plan_file"; } > "$candidate" &&
         mv "$candidate" "$persistent/stock-baseline.csv"; then
         return 0
     fi
     rm -f -- "$candidate"
-    if [ "$action" = cdt_enable ] && { is_sm8850 || is_sm8750p; }; then
+    if [ "$action" = cdt_enable ] && ! standalone_cdt_mode && { is_sm8850 || is_sm8750p || is_sm89xx; }; then
         die "无法保存刷入前的电压计划"
     fi
     printf 'WARN 无法保存刷入前的电压计划\n' >&2
@@ -468,14 +679,14 @@ unload_scmi_module() {
 
 load_scmi_module() {
     local asset
-    asset=$(kernel_module_asset qcom-scmi-ro) || die "缺少对应内核的 SCMI 电压读表模块"
-    scmi_module_busy && die "SCMI 读表模块正在被其他程序使用"
-    insmod_scmi_asset "$asset" || die "加载 qcom-scmi-ro 失败（当前内核 $(uname -r)）"
+    asset=$(kernel_module_asset qcom-scmi-ro) || scmi_error "缺少对应内核的 SCMI 电压读表模块"
+    scmi_module_busy && scmi_error "SCMI 读表模块正在被其他程序使用"
+    insmod_scmi_asset "$asset" || scmi_error "加载 qcom-scmi-ro 失败（当前内核 $(uname -r)）"
 }
 
 report() {
     inspect_state
-    plan > "$work/current"
+    plan > "$work/current" || scmi_error "SCMI 电压计划校验失败"
     if uses_sysfs_frequencies; then
         validate_current_plan
     fi
@@ -489,52 +700,85 @@ prepare_report() {
     printf '%s\n' "$online" | grep -Eq '^[0-7](-[0-7])?(,[0-7](-[0-7])?)*$' ||
         die "在线 CPU 状态无效"
     local baseline_file="$persistent/stock-baseline.csv" baseline_boot
+    pending_reboot=0
+    # A standalone write can have a readable trial plan but no same-boot baseline.
+    if [ "$state" = CDT_WRITTEN ] && [ "$(cat "$session/cdt-enable.boot" 2>/dev/null || true)" = "$boot" ]; then
+        pending_reboot=1
+        return 0
+    fi
     if [ -f "$baseline_file" ]; then
         baseline_boot=$(sed -n '1s/^# boot_id=//p' "$baseline_file" 2>/dev/null) || baseline_boot=
         if [ -z "$baseline_boot" ]; then
             baseline_boot=$(cat "$persistent/stock-baseline.boot" 2>/dev/null || true)
         fi
-        if [ "$state" != CDT_WRITTEN ] || [ "$baseline_boot" != "$boot" ]; then
+        if [ "$state" = CDT_WRITTEN ] && [ "$baseline_boot" = "$boot" ]; then
+            pending_reboot=1
+        else
             cp "$baseline_file" "$work/baseline" 2>/dev/null || rm -f "$work/baseline"
         fi
     fi
 }
 
 plan_frequencies() {
-    local sm8850=0
-    if is_sm8850; then sm8850=1; fi
-    awk -F, -v sm8850="$sm8850" '
-        /^[01],/ {
+    local family
+    family=$(soc_family)
+    awk -F, -v family="$family" '
+        /^[0-9]+,/ {
             if (NF != 7) exit 1
             for (i = 1; i <= NF; i++) if ($i !~ /^[0-9]+$/ || $i > 2147483647) exit 1
-            if ($2 != count[$1] || $2 != $7 || $4 <= 0 || $6 <= previous[$1]) exit 1
-            if (sm8850) {
-                coeff = $1 == 0 ? 100 : 150
+            dom = $1 + 0
+            if (family == "SM8950" || family == "SM8975") {
+                if (dom > 2) exit 1
+            } else {
+                if (dom > 1) exit 1
+            }
+            if ($2 != count[dom] || $2 != $7 || $4 <= 0 || $6 <= previous[dom]) exit 1
+            if (family == "SM8850") {
+                coeff = dom == 0 ? 100 : 150
+                mv = int(sqrt($4 * 1e9 / (coeff * $6)) / 4 + 0.5) * 4
+                if (int(coeff * $6 * mv * mv / 1e9) != $4) exit 1
+            } else if (family == "SM8950" || family == "SM8975") {
+                coeff = dom == 0 ? 150 : (dom == 1 ? 75 : 100)
                 mv = int(sqrt($4 * 1e9 / (coeff * $6)) / 4 + 0.5) * 4
                 if (int(coeff * $6 * mv * mv / 1e9) != $4) exit 1
             }
-            count[$1]++
-            previous[$1] = $6
-            print $1, $2, $6
+            count[dom]++
+            previous[dom] = $6
+            print dom, $2, $6
         }
         END {
-            if (sm8850 ? (count[0] < 1 || count[1] < 1) : (count[0] != 16 || count[1] != 16)) exit 1
+            if (family == "SM8950" || family == "SM8975") {
+                if (count[0] < 1 || count[1] < 1 || count[2] < 1) exit 1
+            } else if (family == "SM8850") {
+                if (count[0] < 1 || count[1] < 1) exit 1
+            } else {
+                if (count[0] != 16 || count[1] != 16) exit 1
+            }
         }
     ' "$1"
 }
 
 validate_current_plan() {
-    plan_frequencies "$work/current" > "$work/current.freq" || die "SCMI 电压计划校验失败"
+    local tri=0
+    if is_sm89xx; then tri=1; fi
+    plan_frequencies "$work/current" > "$work/current.freq" || scmi_error "SCMI 电压计划校验失败"
     if uses_sysfs_frequencies; then
         cpu_frequencies > "$work/cpu.freq" ||
             die "无法读取系统频点校验 SCMI 电压计划"
-        awk '
+        awk -v tri="$tri" '
             FNR == NR { plan[$1, $3] = 1; next }
             $1 == "POLICY" {
-                domain = $2 == 0 ? 0 : 1
+                if (tri) {
+                    if ($2 == 0) domain = 1
+                    else if ($2 == 3) domain = 2
+                    else if ($2 == 6) domain = 0
+                    else exit 1
+                } else {
+                    domain = $2 == 0 ? 0 : 1
+                }
                 for (i = 3; i <= NF; i++) if (!plan[domain, $i]) exit 1
             }
-        ' "$work/current.freq" "$work/cpu.freq" || die "系统频点与 SCMI 计划不匹配"
+        ' "$work/current.freq" "$work/cpu.freq" || scmi_error "系统频点与 SCMI 计划不匹配"
     fi
 }
 
@@ -550,19 +794,19 @@ emit_report() {
     printf 'BOOT %s\nSTATE %s\nCDT_DISK %s\nCDT_KEY7 %s\nCDT_HAS_BACKUP %s\nCDT_PLATFORM %s\nBOOT_CDT %s\nBOOT_PLATFORM_INFO %s\nAPNS_SLOT %s\nONLINE %s\nBASELINE_SOURCE %s\n' \
         "$boot" "$state" "$cdt_disk" "$cdt_key7" "$has_backup" "$cdt_platform" \
         "$boot_cdt" "$boot_platform_info" "$apns_slot" "$online" "$baseline_source"
+    topology_line
     flash_supported=1
-    if is_sm8850; then
+    if is_sm8850 || is_sm89xx; then
         flash_supported=0
-        if sm8850_cdt_ready; then flash_supported=1; fi
-        printf 'PLAN_MODEL SM8850\n'
+        if baseline_gated_cdt_ready; then flash_supported=1; fi
+        printf 'PLAN_MODEL %s\n' "$(soc_family)"
     else
         if is_sm8845; then printf 'PLAN_MODEL SM8845\n'; fi
         if is_sm8750p; then printf 'PLAN_MODEL SM8750P\n'; fi
         flash_supported=$cdt_layout_can_enable
     fi
-    if is_sm8850 || is_sm8750p; then
-        if [ "$(sed -n '1s/^# boot_id=//p' "$persistent/stock-baseline.csv" 2>/dev/null || true)" = "$boot" ] &&
-            [ "$state" = CDT_WRITTEN ]; then
+    if is_sm8850 || is_sm8750p || is_sm89xx; then
+        if [ "$pending_reboot" = 1 ]; then
             printf 'CDT_PENDING_REBOOT 1\n'
         fi
     fi
@@ -616,7 +860,11 @@ recover_cdt_if_pending() {
     "$work/cdt_tool" recover "$cdt_dev" "$persistent/cdt-orig.bin" >"$work/recover.out" 2>"$work/recover.err" ||
         cdt_error "$work/recover.err" "CDT 恢复失败"
     cat "$work/recover.out"
-    if is_sm8845 && grep -q '^CDT_RECOVERY=previous_verified$' "$work/recover.out"; then
+    # Recovery can finish or roll back either enable or restore. Retain the
+    # same-boot marker unless we can confirm Key 7 is no longer on disk.
+    if [ -f "$root/session/cdt-enable.boot" ] &&
+        cdt_tool status "$cdt_dev" "$persistent/cdt-orig.bin" > "$work/recovered.status" &&
+        grep -Eq '^CDT_DISK=(stock|empty)$' "$work/recovered.status"; then
         rm -f -- "$root/session/cdt-enable.boot" || true
     fi
     cat "$work/recover.err" >&2
@@ -642,7 +890,7 @@ run_cdt_operation() {
             if [ "${restore_marker_added:-0}" = 1 ]; then
                 rm -f -- "$persistent/cdt-restore.boot" || true
             fi
-            if [ "$verb" = enable ] && is_sm8845; then
+            if [ "$verb" = enable ] && standalone_cdt_mode; then
                 rm -f -- "$session/cdt-enable.boot" || true
             fi
         fi
@@ -655,7 +903,7 @@ run_cdt_operation() {
         if [ "${restore_marker_added:-0}" = 1 ] && grep -q '^CDT_ACTION=already_restored$' "$work/cdt.out"; then
             rm -f -- "$persistent/cdt-restore.boot" || true
         fi
-        if is_sm8845; then
+        if standalone_cdt_mode; then
             rm -f -- "$root/session/cdt-enable.boot" || true
         fi
     fi
@@ -909,7 +1157,7 @@ diagnostic_slot_suffix() {
 read_diagnostic_file() {
     local name=$1 expected_slot=$2 slot source size max
     case "$name" in
-        uefi|xbl|xbl_config)
+        uefi|xbl|xbl_config|vplan|vplan_mini)
             slot=$(diagnostic_slot_suffix) || die "无法确认活动槽位"
             [ "$slot" = "$expected_slot" ] || die "活动槽位已变化，请重新检测"
             source=$(find_partition_dev "$name$slot") || die "未找到 $name$slot 分区"
@@ -935,7 +1183,13 @@ collect_diagnostics() {
     local cdt_block= cdt_parent= cdt_sysfs= parent_sysfs=
     printf '[boot and kernel]\n'
     printf 'DIAGNOSTIC_BOOT_ID=%s\n' "$(cat "$boot_file" 2>/dev/null || true)"
-    printf 'DIAGNOSTIC_SLOT=%s\n' "$(diagnostic_slot_suffix || printf unknown)"
+    local diag_slot
+    diag_slot=$(diagnostic_slot_suffix || printf unknown)
+    printf 'DIAGNOSTIC_SLOT=%s\n' "$diag_slot"
+    if [ "$diag_slot" != unknown ] &&
+        { find_partition_dev "vplan$diag_slot" >/dev/null 2>&1 || find_partition_dev "vplan_mini$diag_slot" >/dev/null 2>&1; }; then
+        printf 'VPLAN_PARTITIONS=present\n'
+    fi
     printf 'KERNEL_RELEASE=%s\n' "$(uname -r)"
     printf 'KERNEL_PAGE_SIZE=%s\n' "$(kernel_page_size 2>/dev/null || printf unknown)"
     for prop in ro.boot.slot_suffix ro.boot.slot ro.boot.hardware ro.product.vendor.device         ro.vendor.build.fingerprint ro.soc.manufacturer ro.soc.model; do
@@ -1053,6 +1307,12 @@ if [ "$action" = crash_logs ]; then
     exec sh "$bundle/crash_logs.sh" "$@"
 fi
 
+# Unknown SoCs may collect diagnostics, but must never load a probe or modify CDT.
+case "$action" in
+    diagnostics|diagnostic_file|cdt_backup|cdt_status) ;;
+    *) supported_soc || die "当前芯片不支持调校" ;;
+esac
+
 if [ "$action" = read_frequencies ]; then
     [ "$#" = 0 ] || die "频点读取参数无效"
     [ "$(id -u)" = 0 ] || die "需要 Root 权限"
@@ -1062,10 +1322,8 @@ if [ "$action" = read_frequencies ]; then
         if [ -n "$boot" ] && [ "$(cat "$session/boot" 2>/dev/null || true)" = "$boot" ]; then
             mkdir -p "$root"
             exec 9>"$root/lock"
-            if flock -n 9 9>&9; then
-                restore_governors || true
-                restore_frequency_lock || true
-            fi
+            flock -n 9 9>&9 || die "有另一个降压或烤机任务正在运行"
+            restore_stress_settings || exit 1
             exec 9>&-
         fi
     fi
@@ -1095,12 +1353,22 @@ if [ "$action" = cpr_rails ]; then
     [ "$(id -u)" = 0 ] || die "需要 Root 权限"
     [ -r "$bundle/cpr_rails_tool" ] || die "缺少电源轨解析组件"
     slot=$(diagnostic_slot_suffix) || die "无法确认活动槽位"
-    xbl_dev=$(find_partition_dev "xbl$slot") || die "未找到 xbl$slot 分区"
+    xbl_dev=$(find_partition_dev "xbl$slot") || xbl_dev=-
     xcfg_dev=$(find_partition_dev "xbl_config$slot") || xcfg_dev=-
+    vplan_mini_dev=$(find_partition_dev "vplan_mini$slot") || vplan_mini_dev=
+    vplan_dev=$(find_partition_dev "vplan$slot") || vplan_dev=
+    if [ "$xbl_dev" = - ] && [ -z "$vplan_mini_dev" ] && [ -z "$vplan_dev" ]; then
+        die "未找到 xbl$slot 分区"
+    fi
     qf_src=/sys/bus/nvmem/devices
     [ -d "$qf_src" ] || die "未找到可读的 QFPROM 熔丝节点"
     soc_rev=$(cat /sys/devices/soc0/revision 2>/dev/null || true)
-    soc_rev=${soc_rev:-2.0}
+    if [ -n "$vplan_mini_dev$vplan_dev" ]; then
+        soc_rev=${soc_rev:-unknown}
+    else
+        soc_rev=${soc_rev:-2.0}
+    fi
+    soc_raw=$(getprop ro.soc.model)
     mkdir -p "$root"
     work=$(mktemp -d "$root/cpr.XXXXXXXX")
     trap 'rm -rf -- "$work"' EXIT
@@ -1108,9 +1376,13 @@ if [ "$action" = cpr_rails ]; then
     cp "$bundle/cpr_rails_tool" "$work/cpr_rails_tool"
     chmod 700 "$work/cpr_rails_tool"
     printf 'SLOT %s\n' "$slot"
-    printf 'SOC_MODEL %s\n' "$(getprop ro.soc.model)"
+    printf 'SOC_MODEL %s\n' "$soc_raw"
     printf 'SOC_REV %s\n' "$soc_rev"
-    "$work/cpr_rails_tool" "$xbl_dev" "$qf_src" "$xcfg_dev" "$soc_rev"
+    set -- "$xbl_dev" "$qf_src" "$xcfg_dev" "$soc_rev"
+    [ -z "$soc_raw" ] || set -- "$@" --soc "$soc_raw"
+    [ -z "$vplan_mini_dev" ] || set -- "$@" --vplan-mini "$vplan_mini_dev"
+    [ -z "$vplan_dev" ] || set -- "$@" --vplan "$vplan_dev"
+    "$work/cpr_rails_tool" "$@"
     exit $?
 fi
 
@@ -1183,7 +1455,7 @@ case "$action" in
             printf 'BOOT %s\n' "$boot"
             cdt_tool status "$cdt_dev" "$persistent/cdt-orig.bin" > "$work/cdt.status" || die "读取 CDT 分区状态失败"
             cat "$work/cdt.status"
-            if is_sm8845; then
+            if standalone_cdt_mode; then
                 printf 'CDT_STANDALONE=1\n'
                 if grep -q '^CDT_DISK=slt_enabled$' "$work/cdt.status" &&
                     [ "$(cat "$root/session/cdt-enable.boot" 2>/dev/null || true)" = "$boot" ]; then
@@ -1200,11 +1472,11 @@ if [ "$(cat "$session/boot" 2>/dev/null || true)" != "$boot" ]; then
     printf '%s\n' "$boot" > "$session/boot"
 fi
 work=$(mktemp -d "$root/work.XXXXXXXX")
-trap cleanup EXIT
+trap 'rm -rf -- "$work"' EXIT
 trap 'exit 143' TERM HUP INT
 trap '' PIPE
-restore_governors || die "无法恢复上次烤机前的调速器"
-restore_frequency_lock || die "无法清理上次烤机的临时频率上限"
+restore_stress_settings || exit 1
+trap cleanup EXIT
 case "$action" in
     read|cdt_enable|cdt_export_enabled|reboot) recover_cdt_if_pending ;;
 esac
@@ -1214,20 +1486,31 @@ case "$action" in
         [ "$#" = 1 ] && [ "$1" = "$boot" ] || die "启动 ID 已改变，请刷新"
         /system/bin/svc power reboot --no-wait ;;
     load)
-        [ "$#" = 7 ] || [ "$#" = 8 ] || die "烤机参数不完整"
+        [ "$#" -ge 6 ] && [ "$#" -le 8 ] || die "烤机参数不完整"
         [ "$1" = "$boot" ] || die "启动 ID 已改变，请刷新"
         shift
-        workload=${7:-mixed}
+        case "${5:-}" in
+            targets=*)
+                target_spec=${5#targets=}
+                workload=${6:-mixed} ;;
+            *)
+                [ "$#" = 6 ] || [ "$#" = 7 ] || die "烤机参数不完整"
+                target_spec="0:${5},1:${6}"
+                workload=${7:-mixed} ;;
+        esac
         case "$workload" in mixed|int|fp) ;; *) die "算力测试类型无效" ;; esac
         case "$1" in [1-9]|[1-9][0-9]|[1-9][0-9][0-9]) ;; *) die "核心掩码无效" ;; esac
         [ "$1" -le 255 ] || die "核心掩码无效"
         if uses_sysfs_frequencies; then
-            if [ "$(($1 & 63))" != 0 ]; then check_cpu_policy 0; fi
-            if [ "$(($1 & 192))" != 0 ]; then check_cpu_policy 6; fi
+            for policy in $(platform_policies); do
+                if [ "$(($1 & $(policy_mask "$policy")))" != 0 ]; then
+                    check_cpu_policy "$policy"
+                fi
+            done
         fi
         case "$4" in
             max) set_performance "$1" ;;
-            fixed) lock_frequencies "$1" "$5" "$6"; set_performance "$1" ;;
+            fixed) lock_frequencies "$1" "$target_spec"; set_performance "$1" ;;
             system) ;;
             *) die "烤机调频模式无效" ;;
         esac
@@ -1239,7 +1522,7 @@ case "$action" in
         cp "$bundle/load" "$work/load"
         chmod 700 "$work/load"
         : > "$work/pvc.out"
-        if ! uses_sysfs_frequencies && [ "$3" -ge 6 ] && [ -r "$bundle/modules/sm8750/pvc-corr-ro.ko" ]; then
+        if [ "$(soc_family)" = SM8750 ] && [ "$3" -ge 6 ] && [ -r "$bundle/modules/sm8750/pvc-corr-ro.ko" ]; then
             prev_t0=$(prev_pvc_t0_ns)
             run_pvc_sampler "$work/pvc.ready" "$work/load.done" "$prev_t0" "$work/pvc.out" \
                 "$bundle/modules/sm8750/pvc-corr-ro.ko" "$work/sm8750_pvc_corr_ro.ko" &
@@ -1268,11 +1551,11 @@ case "$action" in
         prepare_cdt_tool
         inspect_state
         [ "$state" != CDT_RECOVERY_REQUIRED ] || die "当前 CDT 与原厂备份不一致，请先还原分区"
-        if is_sm8845; then
+        if standalone_cdt_mode; then
             [ "$state" = STOCK_UNMODIFIED ] && [ "$cdt_layout_can_enable" = 1 ] ||
                 die "当前 CDT 布局或启动状态不满足安全写入条件"
-        elif is_sm8850; then
-            sm8850_cdt_ready || die "当前 CDT 布局或启动状态不满足安全写入条件"
+        elif is_sm8850 || is_sm89xx; then
+            baseline_gated_cdt_ready || die "当前 CDT 布局或启动状态不满足安全写入条件"
         fi
         cdt_tool build "$cdt_dev" "$persistent/cdt-orig.bin" "$work/cdt-enabled.bin" >"$work/cdt.out" 2>"$work/cdt.err" ||
             cdt_error "$work/cdt.err" "构建 CDT 镜像失败"
@@ -1290,10 +1573,10 @@ case "$action" in
         cat "$work/cdt.status" >&2
         printf 'CDT_PRE_STATE=%s\n' "$state" >&2
         [ "$state" != CDT_RECOVERY_REQUIRED ] || die "当前 CDT 与原厂备份不一致，请先还原分区"
-        if is_sm8845; then
+        if standalone_cdt_mode; then
             [ "$state" = STOCK_UNMODIFIED ] && [ "$cdt_layout_can_enable" = 1 ] ||
                 die "当前 CDT 布局或启动状态不满足安全写入条件"
-            if kernel_module_asset qcom-scmi-ro >/dev/null 2>&1; then
+            if is_sm8845 && kernel_module_asset qcom-scmi-ro >/dev/null 2>&1; then
                 cdt_stage capture_plan
                 if load_scmi_module && plan > "$work/current" && validate_current_plan; then
                     maybe_persist_stock_baseline "$work/current"
@@ -1305,8 +1588,8 @@ case "$action" in
             run_cdt_operation enable "$cdt_dev"
             exit 0
         fi
-        if is_sm8850; then
-            sm8850_cdt_ready || die "当前 CDT 布局或启动状态不满足安全写入条件"
+        if is_sm8850 || is_sm89xx; then
+            baseline_gated_cdt_ready || die "当前 CDT 布局或启动状态不满足安全写入条件"
         fi
         cdt_stage capture_plan
         load_scmi_module

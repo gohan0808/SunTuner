@@ -34,11 +34,18 @@ internal fun RunKpiGrid(
         VoltageSourceKind.MIXED -> Tone.INFO
         VoltageSourceKind.SCMI_MODEL, VoltageSourceKind.UNAVAILABLE -> Tone.NEUTRAL
     }
-    val rmsSummary = summary.clusters.toSortedMap().mapNotNull { (domain, cluster) ->
-        cluster.rmsVoltageMv?.let { "P$domain ${decimal(it, 0)}mV" }
+    val topology = run.config.topology
+    val orderedClusters = summary.clusters.entries
+        .sortedBy { (domain, _) -> topology.orderIndexForDomain(domain) }
+    val clusterLabels = orderedClusters.associate { (domain, _) ->
+        val spec = topology.clusterForDomain(domain)
+        domain to if (topology.clusters.size <= 2) "P$domain" else clusterShortLabel(spec, domain)
+    }
+    val rmsSummary = orderedClusters.mapNotNull { (domain, cluster) ->
+        cluster.rmsVoltageMv?.let { "${clusterLabels.getValue(domain)} ${decimal(it, 0)}mV" }
     }.joinToString(" · ")
-    val avgFreqText = summary.clusters.toSortedMap().entries.joinToString(" · ") { (d, c) ->
-        "P$d ${c.meanActiveMhz?.let { decimal(it, 0) } ?: "—"}"
+    val avgFreqText = orderedClusters.joinToString(" · ") { (d, c) ->
+        "${clusterLabels.getValue(d)} ${c.meanActiveMhz?.let { decimal(it, 0) } ?: "—"}"
     }
     val hasPmu = summary.clusters.values.any { it.meanActiveMhz != null }
     val meanBusy = summary.cores.map { it.busyPercent }.average()
@@ -106,7 +113,10 @@ internal fun RunTechnicalDetails(run: LoadRun) {
                     stringResource(R.string.run_per_core),
                     style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
                 )
-                for ((domain, policy) in run.stats.policies.toSortedMap()) {
+                val topology = run.config.topology
+                val orderedPolicies = run.stats.policies.entries
+                    .sortedBy { (domain, _) -> topology.orderIndexForDomain(domain) }
+                for ((domain, policy) in orderedPolicies) {
                     val c = summary.clusters[domain]
                     val target = run.config.targets[domain]
                     val restricted = target != null && policy.minLimit < target
@@ -125,10 +135,11 @@ internal fun RunTechnicalDetails(run: LoadRun) {
                         frequencyRangeLabel(policy.lowestFloor, policy.highestFloor),
                         frequencyRangeLabel(policy.minLimit, policy.maxLimit),
                     )
+                    val clusterLabel = clusterTitle(topology.clusterForDomain(domain), domain)
                     Text(
                         stringResource(
-                            R.string.run_cluster_avg,
-                            domain,
+                            R.string.run_cluster_avg_named,
+                            clusterLabel,
                             decimal(c?.nominalWeightedMhz ?: policy.weightedAvgMhz),
                             targetText,
                         ),

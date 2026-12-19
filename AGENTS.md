@@ -2,15 +2,15 @@
 
 ## 项目概览
 
-SunTuner 是一款面向高通旗舰平台（SM8750 / SM8750P / SM8845 / SM8850 / SM8850P）的 Android Root 调校与观测应用，采用 Kotlin + Jetpack Compose（Material 3）前端、POSIX Shell + C 原生后端工具以及按平台分目录打包的预编译内核模块。
+SunTuner 是一款面向高通旗舰平台（SM8750 / SM8750P / SM8845 / SM8850 / SM8850P / SM8950 / SM8950P / SM8975 / SM8975P）的 Android Root 调校与观测应用，采用 Kotlin + Jetpack Compose（Material 3）前端、POSIX Shell + C 原生后端工具以及按平台分目录打包的预编译内核模块。
 
 ## 目录结构
 
-- `app/src/main/java/io/washy/sm8750/tuner/`：应用逻辑（CDT 状态模型、CPU SCMI 电压计划、CPR 系统电源轨解析、崩溃日志解析与存储、多语言切换、应用内更新校验、Root 后端调用）与 `ui/` 下的 Compose 页面。
+- `app/src/main/java/io/washy/sm8750/tuner/`：应用逻辑（平台配置与多簇拓扑模型 `PlatformProfile.kt`、CDT 状态模型、CPU SCMI 电压计划、CPR 系统电源轨解析、崩溃日志解析与存储、多语言切换、应用内更新校验、Root 后端调用）与 `ui/` 下的 Compose 页面。
 - `app/src/main/assets/backend/`：Root 执行脚本（`controller.sh`、`crash_logs.sh`）。
 - `app/src/main/cpp/`：由 Gradle 调用 NDK 编译并打包进 `assets/backend/` 的 arm64 原生二进制：
   - `cdt_tool.c` + `cdt_fdt.c`：CDT 分区识别、备份校验、Key 7 写入/构建与恢复；
-  - `cpr_rails_tool.c`：只读解析活动槽位 `xbl` / `xbl_config` 与 QFPROM 熔丝，计算系统电源轨原厂与 Key 7 电压表；
+  - `cpr_rails_tool.c`：只读解析活动槽位 `xbl` / `xbl_config`（以及 BOOT.XBL.3.0 的 `vplan_mini` / `vplan`）与 QFPROM 熔丝，计算系统电源轨原厂与 Key 7 电压表；
   - `crash_log_filter.c`：面向厂商 `critical.log` 的原子过滤与替换工具；
   - `load.c` + `openblas/`：多核压力测试工作进程。
 - `app/src/main/res/`：7 套语言资源（`values/` 默认英文，及 `values-b+zh+Hans/`、`values-b+zh+Hant/`、`values-ja/`、`values-ko/`、`values-ru/`、`values-es/`）。
