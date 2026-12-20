@@ -230,7 +230,7 @@ private fun SettingsScreenPreview() {
             onThemeModeChange = {},
             onAccentChange = {},
             onLanguageChange = {},
-            versionName = "0.6.2beta",
+            versionName = "0.6.3beta",
             updateState = UpdateState.Idle,
             onCheckUpdate = {},
             onDismissUpdate = {},
