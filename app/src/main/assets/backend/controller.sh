@@ -1264,7 +1264,10 @@ collect_diagnostics() {
     fi
 
     printf '\n[bootloader log excerpt]\n'
-    if head -c 262144 /proc/bootloader_log > "$work/boot.log" 2>/dev/null; then
+    if head -c 262144 /proc/bootloader_log > "$work/boot.log" 2>/dev/null ||
+        { [ -r "$bundle/cdt_tool" ] && cp "$bundle/cdt_tool" "$work/bootlog_tool" 2>/dev/null &&
+          chmod 700 "$work/bootlog_tool" && "$work/bootlog_tool" bootlog > "$work/boot.log" 2>/dev/null &&
+          [ -s "$work/boot.log" ]; }; then
         if grep -iq 'SLT Platform Key not found' "$work/boot.log"; then
             printf 'SLT_KEY_LOOKUP=not_found\n'
         else

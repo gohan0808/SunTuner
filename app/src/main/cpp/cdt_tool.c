@@ -798,6 +798,74 @@ static const cdb_layout_t *resolve_empty_cdt_hint(platform_hint_t *hint, const c
     return layout;
 }
 
+/* ------------------------------------------------------------------------
+ * Boot log fallback for devices that do not expose /proc/bootloader_log.
+ *
+ * On some Qualcomm devices the kernel has no /proc/bootloader_log, but the
+ * same XBL/SBL boot log is stored in the xbl_sc_logs partition: an "IMTL"
+ * header (4096 bytes) followed by a ring of 16 KiB slots, one boot per slot.
+ * Only the newest slot describes the current boot, so the header's newest
+ * slot offset (cross-checked against the sequence number) is used instead of
+ * assuming file order.
+ * ---------------------------------------------------------------------- */
+static uint32_t bootlog_le32(const unsigned char *p) {
+    return (uint32_t)p[0] | ((uint32_t)p[1] << 8) | ((uint32_t)p[2] << 16) | ((uint32_t)p[3] << 24);
+}
+
+static int read_xbl_sc_bootlog(char *out, size_t cap) {
+    static const char *paths[] = {
+        "/dev/block/by-name/xbl_sc_logs",
+        "/dev/block/bootdevice/by-name/xbl_sc_logs",
+    };
+    static unsigned char part[256 * 1024];
+    const size_t header_size = 4096;
+    const size_t slot_size = 16384;
+    size_t path_count = sizeof(paths) / sizeof(paths[0]);
+    const char *override_path = getenv("SUNTUNER_XBL_SC_LOG");
+    if (override_path && *override_path) {
+        paths[0] = override_path;
+        path_count = 1;
+    }
+
+    for (size_t pi = 0; pi < path_count; pi++) {
+        int fd = open(paths[pi], O_RDONLY);
+        if (fd < 0) continue;
+        size_t total = 0;
+        while (total < sizeof(part)) {
+            ssize_t n = read(fd, part + total, sizeof(part) - total);
+            if (n < 0) {
+                if (errno == EINTR) continue;
+                break;
+            }
+            if (n == 0) break;
+            total += (size_t)n;
+        }
+        close(fd);
+        if (total < header_size + slot_size) continue;
+        if (memcmp(part, "IMTL", 4) != 0) continue;
+
+        uint32_t declared_header = bootlog_le32(part + 8);
+        uint32_t seq = bootlog_le32(part + 12);
+        uint32_t declared_slot = bootlog_le32(part + 16);
+        uint32_t newest_off = bootlog_le32(part + 20);
+        if (declared_header != header_size || declared_slot != slot_size) continue;
+        if (newest_off < header_size || (size_t)newest_off + slot_size > total) continue;
+
+        size_t slots = (total - header_size) / slot_size;
+        if (slots == 0) continue;
+        if (seq != 0 && header_size + ((size_t)(seq - 1) % slots) * slot_size != (size_t)newest_off) continue;
+
+        const char *slot = (const char *)part + newest_off;
+        if (!memmem(slot, slot_size, "LOG_START-", 10)) continue;
+
+        size_t n = slot_size < cap - 1 ? slot_size : cap - 1;
+        memcpy(out, slot, n);
+        out[n] = '\0';
+        return 0;
+    }
+    return -1;
+}
+
 static const char *detect_boot_cdt_state(platform_hint_t *hint) {
     static char boot_buf[262144];
     memset(hint, 0, sizeof(*hint));
@@ -808,7 +876,8 @@ static const char *detect_boot_cdt_state(platform_hint_t *hint) {
     int saw_cdt_not_found = 0;
     int saw_mtp = 0;
 
-    if (read_small_text("/proc/bootloader_log", boot_buf, sizeof(boot_buf)) == 0) {
+    if (read_small_text("/proc/bootloader_log", boot_buf, sizeof(boot_buf)) == 0 ||
+        read_xbl_sc_bootlog(boot_buf, sizeof(boot_buf)) == 0) {
         const char *ver_hit = strstr(boot_buf, "CDT Version:");
         if (ver_hit) {
             unsigned v = 0, p = 0, maj = 0, min = 0, sub = 0;
@@ -1900,6 +1969,15 @@ int main(int argc, char **argv) {
     if (argc >= 2 && strcmp(argv[1], "selftest") == 0) {
         return cmd_selftest();
     }
+    if (argc == 2 && strcmp(argv[1], "bootlog") == 0) {
+        static char boot_buf[262144];
+        if (read_small_text("/proc/bootloader_log", boot_buf, sizeof(boot_buf)) == 0 ||
+            read_xbl_sc_bootlog(boot_buf, sizeof(boot_buf)) == 0) {
+            fputs(boot_buf, stdout);
+            return 0;
+        }
+        return 1;
+    }
     if ((argc == 3 || argc == 4) && strcmp(argv[1], "status") == 0) {
         return cmd_status_with_hint(argv[2], argc == 4 ? argv[3] : NULL, NULL);
     }
@@ -1924,6 +2002,6 @@ int main(int argc, char **argv) {
         printf("CDT_RESULT=%s\n", rc == 0 ? "verified" : operation_result);
         return rc;
     }
-    fprintf(stderr, "Usage: cdt_tool status <dev> [backup] | backup <dev> <image> | recover <dev> <backup> | build <dev> <backup> <image> | enable <dev> <backup> | restore <dev> <backup> [--fallback-clean|--from-file <image>] | selftest\n");
+    fprintf(stderr, "Usage: cdt_tool status <dev> [backup] | backup <dev> <image> | recover <dev> <backup> | build <dev> <backup> <image> | enable <dev> <backup> | restore <dev> <backup> [--fallback-clean|--from-file <image>] | bootlog | selftest\n");
     return 2;
 }
