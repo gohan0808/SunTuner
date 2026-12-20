@@ -471,6 +471,7 @@
     <string name="rails_pill_pending">Written · Reboot to apply</string>
     <string name="rails_pill_active">Active · %1$d/%2$d rails</string>
     <string name="rails_sheet_state_stock">Stock</string>
+    <string name="rails_state_inferred">Likely active (CPU curve)</string>
     <string name="rails_state_unconfirmed">Activation unconfirmed</string>
     <string name="rails_sheet_state_pending">Pending reboot</string>
     <string name="rails_sheet_state_active">Active</string>

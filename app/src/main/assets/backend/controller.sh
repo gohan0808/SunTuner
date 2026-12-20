@@ -701,6 +701,7 @@ prepare_report() {
         die "在线 CPU 状态无效"
     local baseline_file="$persistent/stock-baseline.csv" baseline_boot
     pending_reboot=0
+    baseline_previous_boot=0
     # A standalone write can have a readable trial plan but no same-boot baseline.
     if [ "$state" = CDT_WRITTEN ] && [ "$(cat "$session/cdt-enable.boot" 2>/dev/null || true)" = "$boot" ]; then
         pending_reboot=1
@@ -714,6 +715,7 @@ prepare_report() {
         if [ "$state" = CDT_WRITTEN ] && [ "$baseline_boot" = "$boot" ]; then
             pending_reboot=1
         else
+            if [ -n "$baseline_boot" ] && [ "$baseline_boot" != "$boot" ]; then baseline_previous_boot=1; fi
             cp "$baseline_file" "$work/baseline" 2>/dev/null || rm -f "$work/baseline"
         fi
     fi
@@ -805,10 +807,10 @@ emit_report() {
         if is_sm8750p; then printf 'PLAN_MODEL SM8750P\n'; fi
         flash_supported=$cdt_layout_can_enable
     fi
-    if is_sm8850 || is_sm8750p || is_sm89xx; then
-        if [ "$pending_reboot" = 1 ]; then
-            printf 'CDT_PENDING_REBOOT 1\n'
-        fi
+    if [ "$pending_reboot" = 1 ]; then
+        printf 'CDT_PENDING_REBOOT 1\n'
+    elif [ "$baseline_source" = persisted ] && [ "$baseline_previous_boot" = 1 ]; then
+        printf 'BASELINE_PREVIOUS_BOOT 1\n'
     fi
     printf 'CDT_FLASH_SUPPORTED %s\n' "$flash_supported"
 

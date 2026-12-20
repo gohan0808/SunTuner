@@ -10,24 +10,54 @@ internal enum class RailKey7State {
     STOCK,
     PENDING_REBOOT,
     UNCONFIRMED,
-    ACTIVE,
+    INFERRED,
+    ACTIVE;
+
+    val showComparison get() = this == ACTIVE || this == INFERRED
+}
+
+// A matched CPU curve is indirect evidence only. Never infer from power alone.
+private fun DevicePlan.hasLowerCpuCurve(): Boolean {
+    if (!baselinePreviousBoot || baselineSource != BaselineSource.PERSISTED) return false
+    val stock = baseline ?: return false
+    if (stock.size != current.size || current.map { it.domain }.toSet() != topology.domains) return false
+    var decreased = false
+    for ((i, level) in current.withIndex()) {
+        val original = stock[i]
+        if (original.domain != level.domain || original.khz != level.khz ||
+            original.coefficient != level.coefficient
+        ) return false
+        val before = original.millivolts ?: return false
+        val after = level.millivolts ?: return false
+        if (after > before) return false
+        if (after < before) decreased = true
+    }
+    return decreased
 }
 
 internal fun resolveRailKey7State(
     plan: DevicePlan?,
     partition: CdtPartition?,
 ): RailKey7State {
-    if (plan?.cdtPendingReboot == true || partition?.pendingReboot == true) return RailKey7State.PENDING_REBOOT
     if (plan != null && partition != null &&
         (plan.bootId != partition.bootId || plan.cdtDisk != partition.disk)
     ) return RailKey7State.UNCONFIRMED
-    return when (partition?.disk ?: plan?.cdtDisk) {
-        "stock", "empty" -> RailKey7State.STOCK
-        "slt_enabled" -> when {
-            plan?.bootCdt == "not_found" || partition?.bootCdt == "not_found" -> RailKey7State.PENDING_REBOOT
-            plan?.bootCdt == "applied" || partition?.bootCdt == "applied" -> RailKey7State.ACTIVE
-            else -> RailKey7State.UNCONFIRMED
-        }
+    if (plan?.cdtPendingReboot == true || partition?.pendingReboot == true) return RailKey7State.PENDING_REBOOT
+    when (partition?.disk ?: plan?.cdtDisk) {
+        "stock", "empty" -> return RailKey7State.STOCK
+        "slt_enabled" -> Unit
+        else -> return RailKey7State.UNCONFIRMED
+    }
+    if ((plan != null && plan.state != PlanState.CDT_WRITTEN) ||
+        (partition != null && partition.state != PlanState.CDT_WRITTEN)
+    ) return RailKey7State.UNCONFIRMED
+    val logs = listOfNotNull(plan?.bootCdt, partition?.bootCdt)
+    return when {
+        "not_found" in logs ->
+            if ("applied" in logs || plan?.hasLowerCpuCurve() == true) RailKey7State.UNCONFIRMED
+            else RailKey7State.PENDING_REBOOT
+        "applied" in logs -> RailKey7State.ACTIVE
+        logs.all { it == "unknown" } && plan?.hasLowerCpuCurve() == true -> RailKey7State.INFERRED
         else -> RailKey7State.UNCONFIRMED
     }
 }

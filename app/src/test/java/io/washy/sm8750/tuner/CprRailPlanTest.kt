@@ -227,9 +227,42 @@ class CprRailPlanTest {
         assertEquals(RailKey7State.UNCONFIRMED, resolveRailKey7State(null, pendingPartition.copy(pendingReboot = false)))
         assertEquals(RailKey7State.UNCONFIRMED, resolveRailKey7State(applied, activePartition.copy(bootId = "b2")))
         assertEquals(RailKey7State.UNCONFIRMED, resolveRailKey7State(applied, activePartition.copy(disk = "stock")))
-        assertEquals(RailKey7State.PENDING_REBOOT, resolveRailKey7State(applied, activePartition.copy(bootCdt = "not_found")))
+        assertEquals(RailKey7State.UNCONFIRMED, resolveRailKey7State(applied, activePartition.copy(bootCdt = "not_found")))
         assertEquals(RailKey7State.ACTIVE, resolveRailKey7State(applied, activePartition.copy(bootCdt = "unknown")))
         assertEquals(RailKey7State.STOCK, resolveRailKey7State(plan("empty", "unknown"), null))
+    }
+
+    @Test
+    fun sm8750InfersOnlyFromMatchingLowerVoltageAfterReboot() {
+        fun levels(first: Int, second: Int) = listOf(first, second).mapIndexed { domain, mv ->
+            val coeff = if (domain == 0) 100L else 136L
+            Level(domain, 0, 1000000, (coeff * mv * mv / 1000).toInt(), coeff)
+        }
+        val partition = CdtPartition("b2", "slt_enabled", "enabled_match")
+        val plan = DevicePlan(
+            "b2", PlanState.CDT_WRITTEN, "slt_enabled", "1", true, "v5", "unknown", "", "unknown",
+            BaselineSource.PERSISTED, setOf(0, 6), levels(800, 900), levels(780, 900),
+            baselinePreviousBoot = true,
+        )
+        fun state(candidate: DevicePlan) = resolveRailKey7State(candidate, partition)
+        assertEquals(RailKey7State.INFERRED, state(plan))
+        assertTrue(state(plan).showComparison)
+        assertFalse(RailKey7State.UNCONFIRMED.showComparison)
+        assertEquals(RailKey7State.ACTIVE, state(plan.copy(bootCdt = "applied")))
+        assertEquals(RailKey7State.PENDING_REBOOT, state(plan.copy(cdtPendingReboot = true)))
+        for (invalid in listOf(
+            plan.copy(baselinePreviousBoot = false),
+            plan.copy(baselineSource = BaselineSource.CURRENT_STOCK),
+            plan.copy(baseline = null),
+            plan.copy(current = levels(800, 900)),
+            plan.copy(current = levels(780, 920)),
+            plan.copy(current = plan.current.reversed()),
+            plan.copy(current = plan.current.map { it.copy(coefficient = null) }),
+            plan.copy(bootCdt = "not_found"),
+            plan.copy(bootId = "b3"),
+            plan.copy(state = PlanState.CDT_RECOVERY_REQUIRED),
+        )) assertEquals(RailKey7State.UNCONFIRMED, state(invalid))
+        assertEquals(RailKey7State.UNCONFIRMED, resolveRailKey7State(plan, partition.copy(backupStatus = "mismatch")))
     }
 
     @Test
