@@ -187,6 +187,10 @@ class PlatformProfileTest {
 
         val basePrimeMax = plan.baseline!!.single { it.domain == 0 && it.khz == 5_000_000 }
         assertEquals(1120, basePrimeMax.millivolts)
+        val unknown = report.replace("BOOT_CDT applied", "BOOT_CDT unknown")
+        assertEquals(RailKey7State.UNCONFIRMED, resolveRailKey7State(parsePlan(unknown), null))
+        val rebooted = unknown.replace("BEGIN baseline", "BASELINE_PREVIOUS_BOOT 1\nBEGIN baseline")
+        assertEquals(RailKey7State.INFERRED, resolveRailKey7State(parsePlan(rebooted), null))
     }
 
     @Test(expected = IllegalArgumentException::class)

@@ -305,6 +305,21 @@ if [ "$action" = test_module ]; then kernel_module_asset "$1"; exit; fi
         self.assertIn("BASELINE_SOURCE none", plan.stdout)
         self.assertNotIn("BEGIN baseline", plan.stdout)
 
+    def test_sm8750_reports_same_previous_and_missing_baseline_boot(self):
+        (self.policy.parent / "policy6").mkdir(exist_ok=True)
+        snapshot = self.root / "scmi/drivers/qcom-scmi-ro/perf/snapshot"
+        snapshot.parent.mkdir(parents=True)
+        snapshot.write_text("0,0,0,64000,0,1000000,0\n")
+        baseline = self.root / "persistent/stock-baseline.csv"
+        for boot in (BOOT, "prior", ""):
+            with self.subTest(boot=boot):
+                baseline.write_text(f"# boot_id={boot}\n" + snapshot.read_text())
+                result = self.invoke("read", SOC="SM8750", INSERT="scmi", REMOVE="yes", DISK="slt_enabled")
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual("CDT_PENDING_REBOOT 1" in result.stdout, boot == BOOT)
+                self.assertEqual("BASELINE_PREVIOUS_BOOT 1" in result.stdout, boot == "prior")
+                self.assertEqual("BEGIN baseline" in result.stdout, boot != BOOT)
+
     def test_sm89xx_trial_qos_checks_full_targets_before_load(self):
         self.setup_tri_policies()
         (self.root / "load").write_text("#!/bin/sh\necho WORKER_STARTED\n")

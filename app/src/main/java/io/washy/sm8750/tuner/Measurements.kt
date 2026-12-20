@@ -53,6 +53,7 @@ internal data class DevicePlan(
     val estimatedScmiVoltage: Boolean = false,
     val cdtFlashSupported: Boolean = true,
     val cdtPendingReboot: Boolean = false,
+    val baselinePreviousBoot: Boolean = false,
 )
 
 internal enum class ModuleAvailability {
@@ -418,6 +419,7 @@ internal fun parsePlan(
         planModel = model,
         estimatedScmiVoltage = profile.estimatedScmiVoltage,
         cdtFlashSupported = optionalField("CDT_FLASH_SUPPORTED")?.let { it == "1" } ?: !profile.strictVoltageModel,
+        baselinePreviousBoot = optionalField("BASELINE_PREVIOUS_BOOT") == "1",
         cdtPendingReboot = optionalField("CDT_PENDING_REBOOT") == "1",
     )
 }

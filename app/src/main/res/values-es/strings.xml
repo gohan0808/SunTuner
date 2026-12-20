@@ -466,6 +466,7 @@
     <string name="rails_pill_pending">Escrito · reiniciar</string>
     <string name="rails_pill_active">Activo · %1$d/%2$d rieles</string>
     <string name="rails_sheet_state_stock">Stock</string>
+    <string name="rails_state_inferred">Probable según la curva de CPU</string>
     <string name="rails_state_unconfirmed">Activación sin confirmar</string>
     <string name="rails_sheet_state_pending">Pendiente de reinicio</string>
     <string name="rails_sheet_state_active">Activo</string>

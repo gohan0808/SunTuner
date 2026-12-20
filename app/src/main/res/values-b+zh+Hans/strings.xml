@@ -470,6 +470,7 @@
     <string name="rails_pill_pending">已写入 · 重启生效</string>
     <string name="rails_pill_active">已生效 · %1$d/%2$d 轨</string>
     <string name="rails_sheet_state_stock">原厂</string>
+    <string name="rails_state_inferred">推定生效（依据 CPU 曲线）</string>
     <string name="rails_state_unconfirmed">无法确认是否生效</string>
     <string name="rails_sheet_state_pending">重启后生效</string>
     <string name="rails_sheet_state_active">已生效</string>

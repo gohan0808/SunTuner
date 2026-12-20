@@ -46,7 +46,7 @@ internal fun LazyListScope.systemRailSections(
     onSelectRail: (Int) -> Unit,
 ) {
     val overview = cprRails.overview
-    val showComparison = key7State == RailKey7State.ACTIVE
+    val showComparison = key7State.showComparison
 
     if (overview == null) {
         if (cprRails.loading) {
@@ -115,6 +115,7 @@ internal fun LazyListScope.systemRailSections(
                         overview.affectedRailCount,
                         overview.rails.size,
                     ) to Tone.POSITIVE
+                    RailKey7State.INFERRED -> stringResource(R.string.rails_state_inferred) to Tone.WARNING
                     RailKey7State.UNCONFIRMED -> stringResource(R.string.rails_state_unconfirmed) to Tone.WARNING
                     RailKey7State.PENDING_REBOOT -> stringResource(R.string.rails_pill_pending) to Tone.WARNING
                     RailKey7State.STOCK -> stringResource(R.string.rails_pill_stock, overview.rails.size) to Tone.NEUTRAL

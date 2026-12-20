@@ -466,6 +466,7 @@
     <string name="rails_pill_pending">Записано · ребут</string>
     <string name="rails_pill_active">Активно · %1$d/%2$d шин</string>
     <string name="rails_sheet_state_stock">Сток</string>
+    <string name="rails_state_inferred">Вероятно активно по кривой ЦП</string>
     <string name="rails_state_unconfirmed">Активация не подтверждена</string>
     <string name="rails_sheet_state_pending">После перезагрузки</string>
     <string name="rails_sheet_state_active">Активно</string>

@@ -53,7 +53,7 @@ internal fun RailDetailSheet(
     rail: CprRailTable,
     key7State: RailKey7State,
 ) {
-    val showComparison = key7State == RailKey7State.ACTIVE
+    val showComparison = key7State.showComparison
     val desc = remember(rail.id, rail.rawName) { descriptorForRail(rail.id, rail.rawName) }
     val warnAccent = showComparison && desc.highlightRisk && rail.affectedLevels > 0
     val maxHeight = containerHeightFraction(0.78f)
@@ -61,6 +61,7 @@ internal fun RailDetailSheet(
 
     val stateLabel = when (key7State) {
         RailKey7State.ACTIVE -> stringResource(R.string.rails_sheet_state_active)
+        RailKey7State.INFERRED -> stringResource(R.string.rails_state_inferred)
         RailKey7State.UNCONFIRMED -> stringResource(R.string.rails_state_unconfirmed)
         RailKey7State.PENDING_REBOOT -> stringResource(R.string.rails_sheet_state_pending)
         RailKey7State.STOCK -> stringResource(R.string.rails_sheet_state_stock)
