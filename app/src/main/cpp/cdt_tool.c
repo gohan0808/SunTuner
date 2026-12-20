@@ -798,8 +798,84 @@ static const cdb_layout_t *resolve_empty_cdt_hint(platform_hint_t *hint, const c
     return layout;
 }
 
+/* ------------------------------------------------------------------------
+ * Boot log fallback for devices that do not expose /proc/bootloader_log.
+ *
+ * On some Qualcomm devices the kernel has no /proc/bootloader_log, but the
+ * same XBL/SBL boot log is stored in the xbl_sc_logs partition: an "IMTL"
+ * header (4096 bytes) followed by a ring of 16 KiB slots, one boot per slot.
+ * Only the newest slot describes the current boot, so the header's newest
+ * slot offset (cross-checked against the sequence number) is used instead of
+ * assuming file order.
+ * ---------------------------------------------------------------------- */
+static uint32_t bootlog_le32(const unsigned char *p) {
+    return (uint32_t)p[0] | ((uint32_t)p[1] << 8) | ((uint32_t)p[2] << 16) | ((uint32_t)p[3] << 24);
+}
+
+enum { XBL_RING_SIZE = 131072, XBL_HEADER = 4096, XBL_SLOT = 16384 };
+
+static int log_sequence_matches(const char *text, uint32_t seq) {
+    char expected[32];
+    int length = snprintf(expected, sizeof(expected), "LOG_START-%010u", seq);
+    const char *marker = strstr(text, "LOG_START-");
+    if (!marker) return 0;
+    do {
+        if (strncmp(marker, expected, length) != 0 ||
+            (marker[length] != '\r' && marker[length] != '\n')) return 0;
+        marker = strstr(marker + length, "LOG_START-");
+    } while (marker);
+    return 1;
+}
+
+static int read_xbl_sc_bootlog(char *out, size_t cap, const char *proc_log) {
+    static const char *paths[] = {
+        "/dev/block/by-name/xbl_sc_logs",
+        "/dev/block/bootdevice/by-name/xbl_sc_logs",
+    };
+    uint8_t *part = NULL;
+    size_t total = 0;
+    for (size_t i = 0; i < sizeof(paths) / sizeof(paths[0]); ++i) {
+        if (read_file(paths[i], &part, &total, XBL_RING_SIZE) == 0) break;
+    }
+    int rc = -1;
+    if (total != XBL_RING_SIZE || cap <= XBL_SLOT || memcmp(part, "IMTL", 4) ||
+        bootlog_le32(part + 4) != 1 || bootlog_le32(part + 8) != XBL_HEADER ||
+        bootlog_le32(part + 16) != XBL_SLOT || bootlog_le32(part + 24) != total) goto done;
+
+    uint32_t seq = bootlog_le32(part + 12);
+    uint32_t offset = bootlog_le32(part + 20);
+    size_t slots = (total - XBL_HEADER) / XBL_SLOT;
+    if (!seq || offset != XBL_HEADER + ((seq - 1) % slots) * XBL_SLOT) goto done;
+    if (proc_log && strstr(proc_log, "LOG_START-") && !log_sequence_matches(proc_log, seq)) goto done;
+    memcpy(out, part + offset, XBL_SLOT);
+    out[XBL_SLOT] = '\0';
+    if (!log_sequence_matches(out, seq)) goto done;
+    rc = 0;
+done:
+    free(part);
+    return rc;
+}
+
+// Only status/diagnostics may consume ring data. Never supply a board identity
+// from historical records to the empty-CDT template or write paths.
+static const char *xbl_cdt_status(const char *log, const cdt_parsed_t *disk) {
+    const char *hit = strstr(log, "CDT Version:");
+    if (strstr(log, "CDT not found in any storage media")) return hit ? "conflict" : "not_found";
+    if (!hit) return "unknown";
+    unsigned v, p, major, minor, sub;
+    int end = 0;
+    if (sscanf(hit, "CDT Version:%3u,Platform ID:%3u,Major ID:%3u,Minor ID:%3u,Subtype:%3u%n",
+               &v, &p, &major, &minor, &sub, &end) != 5 ||
+        (hit[end] != '\r' && hit[end] != '\n') || strstr(hit + end, "CDT Version:")) return "conflict";
+    printf("XBL_CDT_VERSION=%u\n", v);
+    if (disk->state != DISK_SLT_ENABLED && disk->state != DISK_STOCK) return "unknown";
+    return v == disk->version && p == disk->platform_id && major == disk->major &&
+           minor == disk->minor && sub == disk->subtype ? "matched" : "conflict";
+}
+
+static char boot_buf[262144];
+
 static const char *detect_boot_cdt_state(platform_hint_t *hint) {
-    static char boot_buf[262144];
     memset(hint, 0, sizeof(*hint));
     int requires_template;
     uint8_t default_version = default_cdt_version(&requires_template);
@@ -1373,6 +1449,14 @@ static int cmd_status_with_hint(const char *dev_path, const char *backup_path, c
         boot_state = detect_boot_cdt_state(&hint);
     }
     printf("BOOT_CDT=%s\n", boot_state);
+    char xbl[XBL_SLOT + 1];
+    const char *xbl_state = "unknown";
+    if (!override_hint && read_xbl_sc_bootlog(xbl, sizeof(xbl), boot_buf) == 0) {
+        cdt_parsed_t disk;
+        parse_cdt(buf, len, &disk);
+        xbl_state = xbl_cdt_status(xbl, &disk);
+    }
+    printf("XBL_CDT=%s\n", xbl_state);
     if (hint.state == PLATFORM_IDENTIFIED) {
         printf("BOOT_PLATFORM_INFO=%u,%u,%u,%u,%u,%u\n",
                hint.ver, hint.platform_id, hint.major, hint.minor, hint.subtype, hint.fusion);
@@ -1900,6 +1984,14 @@ int main(int argc, char **argv) {
     if (argc >= 2 && strcmp(argv[1], "selftest") == 0) {
         return cmd_selftest();
     }
+    if (argc == 2 && strcmp(argv[1], "bootlog") == 0) {
+        if ((read_small_text("/proc/bootloader_log", boot_buf, sizeof(boot_buf)) == 0 && boot_buf[0]) ||
+            read_xbl_sc_bootlog(boot_buf, sizeof(boot_buf), NULL) == 0) {
+            fputs(boot_buf, stdout);
+            return 0;
+        }
+        return 1;
+    }
     if ((argc == 3 || argc == 4) && strcmp(argv[1], "status") == 0) {
         return cmd_status_with_hint(argv[2], argc == 4 ? argv[3] : NULL, NULL);
     }
@@ -1924,6 +2016,6 @@ int main(int argc, char **argv) {
         printf("CDT_RESULT=%s\n", rc == 0 ? "verified" : operation_result);
         return rc;
     }
-    fprintf(stderr, "Usage: cdt_tool status <dev> [backup] | backup <dev> <image> | recover <dev> <backup> | build <dev> <backup> <image> | enable <dev> <backup> | restore <dev> <backup> [--fallback-clean|--from-file <image>] | selftest\n");
+    fprintf(stderr, "Usage: cdt_tool status <dev> [backup] | backup <dev> <image> | recover <dev> <backup> | build <dev> <backup> <image> | enable <dev> <backup> | restore <dev> <backup> [--fallback-clean|--from-file <image>] | bootlog | selftest\n");
     return 2;
 }

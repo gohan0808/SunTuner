@@ -10,6 +10,7 @@ internal enum class RailKey7State {
     STOCK,
     PENDING_REBOOT,
     UNCONFIRMED,
+    LOADED,
     INFERRED,
     ACTIVE;
 
@@ -51,13 +52,22 @@ internal fun resolveRailKey7State(
     if ((plan != null && plan.state != PlanState.CDT_WRITTEN) ||
         (partition != null && partition.state != PlanState.CDT_WRITTEN)
     ) return RailKey7State.UNCONFIRMED
-    val logs = listOfNotNull(plan?.bootCdt, partition?.bootCdt)
+    val proc = listOfNotNull(plan?.bootCdt, partition?.bootCdt)
+    val xbl = listOfNotNull(plan?.xblCdt, partition?.xblCdt)
+    // The boot log has five fields. Fusion is only present on disk.
+    if (plan != null && "applied" in proc &&
+        plan.bootPlatformInfo.split(',').take(5) != plan.cdtPlatform.split(',').take(5)
+    ) return RailKey7State.UNCONFIRMED
+    val loaded = "matched" in xbl || "applied" in proc
+    val missing = "not_found" in proc || "not_found" in xbl
+    val lower = plan?.hasLowerCpuCurve() == true
     return when {
-        "not_found" in logs ->
-            if ("applied" in logs || plan?.hasLowerCpuCurve() == true) RailKey7State.UNCONFIRMED
-            else RailKey7State.PENDING_REBOOT
-        "applied" in logs -> RailKey7State.ACTIVE
-        logs.all { it == "unknown" } && plan?.hasLowerCpuCurve() == true -> RailKey7State.INFERRED
+        "conflict" in xbl || (missing && (loaded || lower)) -> RailKey7State.UNCONFIRMED
+        missing -> RailKey7State.PENDING_REBOOT
+        plan != null && plan.cdtKey7 != "1" -> RailKey7State.UNCONFIRMED
+        loaded && lower -> RailKey7State.ACTIVE
+        loaded -> RailKey7State.LOADED
+        lower -> RailKey7State.INFERRED
         else -> RailKey7State.UNCONFIRMED
     }
 }

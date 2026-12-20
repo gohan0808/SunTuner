@@ -17,6 +17,7 @@ internal data class CdtPartition(
     val layoutCanEnable: Boolean = false,
     val pendingReboot: Boolean = false,
     val bootCdt: String = "unknown",
+    val xblCdt: String = "unknown",
 ) {
     val state: PlanState?
         get() = when {

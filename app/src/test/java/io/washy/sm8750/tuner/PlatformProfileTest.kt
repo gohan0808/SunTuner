@@ -142,7 +142,7 @@ class PlatformProfileTest {
             BOOT 11111111-2222-3333-4444-555555555555
             STATE CDT_WRITTEN
             CDT_DISK slt_enabled
-            CDT_KEY7 enabled
+            CDT_KEY7 1
             CDT_HAS_BACKUP 1
             CDT_PLATFORM v6
             BOOT_CDT applied
@@ -190,6 +190,8 @@ class PlatformProfileTest {
         val unknown = report.replace("BOOT_CDT applied", "BOOT_CDT unknown")
         assertEquals(RailKey7State.UNCONFIRMED, resolveRailKey7State(parsePlan(unknown), null))
         val rebooted = unknown.replace("BEGIN baseline", "BASELINE_PREVIOUS_BOOT 1\nBEGIN baseline")
+        val xbl = rebooted.replace("BOOT_CDT unknown", "BOOT_CDT unknown\nXBL_CDT matched")
+        assertEquals(RailKey7State.ACTIVE, resolveRailKey7State(parsePlan(xbl), null))
         assertEquals(RailKey7State.INFERRED, resolveRailKey7State(parsePlan(rebooted), null))
     }
 

@@ -73,6 +73,7 @@ internal class CdtCommandTrace(val output: String, val exitCode: Int?, val failu
                 field("CDT_EMPTY_CAN_ENABLE") == "1",
             pendingReboot = field("CDT_PENDING_REBOOT") == "1",
             bootCdt = field("BOOT_CDT") ?: "unknown",
+            xblCdt = field("XBL_CDT") ?: "unknown",
         )
     }
 }

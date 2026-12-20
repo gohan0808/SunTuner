@@ -11,8 +11,17 @@
 #include <string.h>
 
 static int open_with_platform_fixture(const char *path, int flags, ...) {
+    if (strcmp(path, "/dev/block/by-name/xbl_sc_logs") == 0 ||
+        strcmp(path, "/dev/block/bootdevice/by-name/xbl_sc_logs") == 0) {
+        const char *fixture = getenv("SUNTUNER_XBL_SC_LOG");
+        if (fixture) return open(fixture, flags);
+        errno = ENOENT;
+        return -1;
+    }
     const char *root = getenv("CDT_TEST_PLATFORM_ROOT");
-    if (root && strcmp(path, "/proc/bootloader_log") == 0) {
+    if (strcmp(path, "/proc/bootloader_log") == 0) {
+        const char *fixture = getenv("CDT_TEST_PROC_LOG");
+        if (fixture) return open(fixture, flags);
         errno = ENOENT;
         return -1;
     }
