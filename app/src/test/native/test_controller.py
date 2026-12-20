@@ -97,6 +97,57 @@ if [ "$action" = test_module ]; then kernel_module_asset "$1"; exit; fi
         return subprocess.run(["sh", self.script, self.root, *args], env=env,
                               text=True, capture_output=True, timeout=5)
 
+    def test_smem_snapshot_gates_and_cleanup(self):
+        hook = 'if [ "$action" = cpr_rails ]; then'
+        stub = """
+if [ "$action" = test_smem ]; then
+    work=$root/session
+    soc_raw=$SOC
+    getprop() {
+        case "$1" in
+            ro.product.model) echo PJZ110 ;;
+            ro.product.device) echo OP5D0DL1 ;;
+        esac
+    }
+    insmod() {
+        echo called >> "$root/loads"
+        [ "$INSERT" != fail ] || return 1
+        mkdir -p "$params"
+        echo "${2#*=}" > "$params/owner"
+        echo 16384 > "$params/item_size"
+        echo 16384 > "$params/captured_size"
+        echo 0 > "$params/truncated"
+        [ "$INSERT" = complete ] || return 0
+        for n in $(seq 0 15); do printf '%02048d' 0 > "$params/part$n"; done
+    }
+    read_smem473
+    exit
+fi
+"""
+        self.script.write_text(self.script.read_text().replace(hook, stub + hook))
+        (self.root / "modules/sm8750/smem473-ro.ko").touch()
+        mod = self.root / "sys/sm8750_smem473_ro"
+        release = "6.6.118-android15-8-g9bc34d5b0c79-abogki537459655-4k"
+
+        def read(insert="complete", remove="yes", kernel=release):
+            return self.invoke("test_smem", SOC="SM8750", INSERT=insert, REMOVE=remove, RELEASE=kernel)
+
+        self.assertEqual(read(kernel=release + "-other").stdout, "")
+        mod.mkdir(parents=True)
+        self.assertEqual(read().stdout, "")
+        self.assertTrue(mod.exists())
+        mod.rmdir()
+        self.assertFalse((self.root / "loads").exists())
+        for insert in ("fail", "partial", "complete"):
+            result = read(insert)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            expected = f"SMEM473 {BOOT} " + "0" * 32768 + "\n" if insert == "complete" else ""
+            self.assertEqual(result.stdout, expected)
+            self.assertFalse(mod.exists())
+        result = read(remove="no")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual(result.stdout, "")
+
     def test_module_allowlist(self):
         for soc, release, expected in [
             ("", "6.6.1-android15-8-test", None),

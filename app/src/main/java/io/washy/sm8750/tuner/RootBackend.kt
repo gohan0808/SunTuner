@@ -117,7 +117,7 @@ internal class RootBackend(private val context: Context) {
 
     suspend fun read(): DevicePlan = parsePlan(command(listOf("read")), context)
 
-    suspend fun readCprRails(): CprRailOverview = parseCprRailOverview(command(listOf("cpr_rails")))
+    suspend fun readCprRails(): CprRailOverview = VoltagePlanService.parseReport(command(listOf("cpr_rails")))
 
     suspend fun readBenchmarkDevice(): BenchmarkDevice =
         parseBenchmarkDevice(command(listOf("read_frequencies")), context)

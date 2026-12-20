@@ -128,7 +128,11 @@ internal fun RailDetailSheet(
                     stateLabel,
                     rail.levels.size,
                     stringResource(if (rail.isClosedLoop) R.string.rails_badge_closed_loop else R.string.rails_badge_open_loop),
-                    stringResource(if (rail.hasAgingSensor) R.string.rails_badge_aging else R.string.rails_badge_exact),
+                    stringResource(when {
+                        rail.fromSmem -> R.string.rails_smem
+                        rail.hasAgingSensor -> R.string.rails_badge_aging
+                        else -> R.string.rails_badge_exact
+                    }),
                 ),
                 style = MaterialTheme.typography.labelMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,

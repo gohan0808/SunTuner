@@ -68,6 +68,7 @@ val generatedAssets = layout.buildDirectory.dir("generated/tuner-assets")
 val kernelPrebuilts = rootProject.file("kernel/prebuilt")
 val backendModules = listOf(
     "sm8750/acd-observer.ko",
+    "sm8750/smem473-ro.ko",
     "sm8750/pvc-corr-ro.ko",
     "sm8750/qcom-scmi-ro.ko",
     "sm8750/stress-qos.ko",

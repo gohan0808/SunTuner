@@ -478,6 +478,8 @@
     <string name="rails_sheet_state_active">Active</string>
     <string name="rails_sheet_meta_with_state">%1$s · %2$d levels · %3$s · %4$s</string>
     <string name="rails_no_change_short">0 mV</string>
+    <string name="rails_smem">SMEM boot plan</string>
+    <string name="rails_smem_footer">SMEM shows the boot voltage plan. It does not measure live voltage. Other values are calculated from firmware and fuses.</string>
     <string name="rails_info_footer_stock">Showing stock power rail voltage plans read directly from chip fuses and active-slot firmware. Comparisons appear after enabling undervolting and rebooting.</string>
     <string name="rails_info_footer">System rail comparisons are computed directly from read-only chip fuses and active-slot firmware—no pre-saved baseline needed.</string>
     <string name="rail_ebi_short">DDR memory controller &amp; PHY</string>

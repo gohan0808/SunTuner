@@ -87,3 +87,12 @@ The app reverses both supported models on the 4 mV grid and uses the
 unique model that reproduces every original SCMI power value. If no
 unique model matches, it shows frequency and estimated power. A stored
 baseline must also pass using the current model.
+
+### SMEM 473 只读快照
+
+仅对一加 13 PJZ110 / OP5D0DL1 的 6.6.118-android15-8-g9bc34d5b0c79-abogki537459655-4k（4 KiB）启用。
+以匹配的内核构建树编译时传入 `SUN_TUNER_PLATFORM=sm8750-smem` 和
+`KBUILD_EXTRA_SYMBOLS=/absolute/path/to/smem-device.symvers`，后者应来自对应厂商驱动，
+`qcom_smem_get` CRC 为 `0x5899664c`。将 `sm8750_smem473_ro.ko` 去除调试信息后放到
+`prebuilt/sm8750/smem473-ro.ko`。模块只读取固定条目，最多 16 KiB，读取结束即卸载。
+只解析与固件模型档位对应的六轨直接记录，其他配置记录继续用固件和熔丝计算。

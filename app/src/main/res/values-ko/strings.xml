@@ -473,6 +473,8 @@
     <string name="rails_sheet_state_active">적용됨</string>
     <string name="rails_sheet_meta_with_state">%1$s · %2$d단계 · %3$s · %4$s</string>
     <string name="rails_no_change_short">변동 없음</string>
+    <string name="rails_smem">SMEM 부팅 계획</string>
+    <string name="rails_smem_footer">SMEM은 실시간 전압이 아닌 부팅 시 전압 계획을 표시합니다. 나머지 값은 펌웨어와 퓨즈에서 계산합니다.</string>
     <string name="rails_info_footer_stock">기기의 읽기 전용 퓨즈와 활성 슬롯 펌웨어로 계산한 순정 전압 플랜을 표시합니다. 언더볼팅 적용 후 재부팅하면 전후 비교가 표시됩니다.</string>
     <string name="rails_info_footer">시스템 전원 레일 비교는 읽기 전용 퓨즈와 펌웨어에서 직접 계산되므로 사전 기준선 저장이 필요 없습니다.</string>
     <string name="rail_ebi_short">DDR 메모리 컨트롤러 및 PHY</string>

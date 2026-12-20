@@ -477,6 +477,8 @@
     <string name="rails_sheet_state_active">已生效</string>
     <string name="rails_sheet_meta_with_state">%1$s · %2$d 档 · %3$s · %4$s</string>
     <string name="rails_no_change_short">不变</string>
+    <string name="rails_smem">SMEM 启动计划</string>
+    <string name="rails_smem_footer">标有 SMEM 的轨显示本次启动的电压计划，并非实时电压。其余数值由固件和熔丝计算。</string>
     <string name="rails_info_footer_stock">当前显示各电源轨原厂电压计划，由本机只读熔丝与当前槽位固件直算；开启降压并重启后将显示前后对比。</string>
     <string name="rails_info_footer">系统电源轨前后对比由本机只读熔丝与当前槽位固件直算，无需提前保存基线。</string>
     <string name="rail_ebi_short">DDR 内存控制器与高速接口</string>

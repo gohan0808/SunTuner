@@ -1356,6 +1356,49 @@ if [ "$action" = diagnostics ]; then
     exit 0
 fi
 
+# Optional boot plan. Keep the module lifetime and cleanup separate from CPR.
+read_smem473() (
+    [ "$soc_raw" = SM8750 ] && [ "$(getprop ro.product.model)" = PJZ110 ] &&
+        [ "$(getprop ro.product.device)" = OP5D0DL1 ] &&
+        [ "$(uname -r)" = 6.6.118-android15-8-g9bc34d5b0c79-abogki537459655-4k ] &&
+        [ "$(kernel_page_size)" = 4096 ] || exit 0
+    mod=sm8750_smem473_ro
+    params="$modules/$mod/parameters"
+    asset="$bundle/modules/sm8750/smem473-ro.ko"
+    [ -r "$asset" ] || exit 0
+    exec 8>"$root/memory-capture.lock"
+    flock -n 8 8>&8 || exit 0
+    [ ! -d "$modules/$mod" ] || exit 0
+    id=$(cat "$boot_file") || exit 0
+    owner=${work##*/}
+    cp "$asset" "$work/$mod.ko" || exit 0
+    cleanup_smem473() {
+        trap - EXIT HUP INT TERM
+        [ "$(cat "$params/owner" 2>/dev/null)" = "$owner" ] || exit 1
+        rmmod "$mod" || exit 1
+    }
+    # Defer cancellation until the owner-checked exit trap is armed.
+    interrupted=0
+    trap 'interrupted=1' HUP INT TERM
+    insmod "$work/$mod.ko" "owner=$owner" 2>/dev/null || exit 0
+    trap cleanup_smem473 EXIT
+    trap 'exit 143' HUP INT TERM
+    [ "$interrupted" = 0 ] || exit 143
+    [ "$(cat "$params/owner")" = "$owner" ] &&
+        [ "$(cat "$params/item_size")" = 16384 ] &&
+        [ "$(cat "$params/captured_size")" = 16384 ] &&
+        [ "$(cat "$params/truncated")" = 0 ] || exit 0
+    hex=
+    for i in 0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15; do
+        part=$(cat "$params/part$i") || exit 0
+        [ "${#part}" = 2048 ] || exit 0
+        hex=$hex$part
+    done
+    cleanup_smem473
+    [ "$id" = "$(cat "$boot_file")" ] || exit 0
+    printf 'SMEM473 %s %s\n' "$id" "$hex"
+)
+
 if [ "$action" = cpr_rails ]; then
     [ "$#" = 0 ] || die "电源轨参数无效"
     [ "$(id -u)" = 0 ] || die "需要 Root 权限"
@@ -1391,6 +1434,7 @@ if [ "$action" = cpr_rails ]; then
     [ -z "$vplan_mini_dev" ] || set -- "$@" --vplan-mini "$vplan_mini_dev"
     [ -z "$vplan_dev" ] || set -- "$@" --vplan "$vplan_dev"
     "$work/cpr_rails_tool" "$@"
+    read_smem473
     exit $?
 fi
 
