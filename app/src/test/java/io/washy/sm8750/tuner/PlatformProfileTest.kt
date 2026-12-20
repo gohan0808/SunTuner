@@ -90,6 +90,10 @@ class PlatformProfileTest {
             assertFalse(PlatformProfile.forSocModel(model).supportsCprRails)
         }
 
+        assertFalse(PlatformProfile.SM8750P.skipPreLoadPlanReRead)
+        assertTrue(PlatformProfile.SM8845.skipPreLoadPlanReRead)
+        assertEquals("SM8845", PlatformProfile.SM8845.family)
+
         val sm8950 = PlatformProfile.forSocModel("SM8950P")
         assertEquals("SM8950", sm8950.family)
         assertEquals(CpuTopology.TRI_3_3_2, sm8950.defaultTopology)
@@ -291,7 +295,9 @@ class PlatformProfileTest {
             Level(2, 0, 1_500_000, scmiPower(100, 1_500_000, 608), 100),
             Level(2, 1, 4_000_000, scmiPower(100, 4_000_000, 948), 100),
         )
-        val summary = LoadRun(config, plan, stats, 0, 0).summarizeStress()
+        val run = LoadRun(config, plan, stats, 0, 0)
+        val summary = run.summary
+        assertTrue(summary === run.summary)
         assertEquals(VoltageSourceKind.SCMI_MODEL, summary.overallSource)
         assertFalse(summary.anyClockStretch)
         assertEquals(1108.0, summary.clusters.getValue(0).rmsVoltageMv!!, 0.01)

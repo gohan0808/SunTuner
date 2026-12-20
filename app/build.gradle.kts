@@ -19,19 +19,14 @@ android {
     }
 
     buildTypes {
-        debug {
-            if (providers.gradleProperty("sideBySideTest").orNull == "true") {
+        if (providers.gradleProperty("sideBySideTest").orNull == "true") {
+            configureEach {
                 applicationIdSuffix = ".test"
                 versionNameSuffix = "-test"
                 resValue("string", "app_name", "SunTuner 测试版")
             }
         }
         release {
-            if (providers.gradleProperty("sideBySideTest").orNull == "true") {
-                applicationIdSuffix = ".test"
-                versionNameSuffix = "-test"
-                resValue("string", "app_name", "SunTuner 测试版")
-            }
             isMinifyEnabled = true
             isShrinkResources = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"))
@@ -100,27 +95,34 @@ val generateBackend by tasks.registering(Sync::class) {
     }
 }
 val generatedNativeAssets = layout.buildDirectory.dir("generated/tuner-native-assets")
-fun registerNativeBinary(taskName: String, sourcePath: String, assetName: String, extraFlags: List<String> = emptyList(), extraSources: List<String> = emptyList()) =
-    tasks.register<Exec>(taskName) {
-        val sources = (listOf(sourcePath) + extraSources).map(::file)
-        val binary = generatedNativeAssets.map { it.file("backend/$assetName") }
-        inputs.files(sources)
-        inputs.property("ndkPath", ndk)
-        outputs.file(binary)
-        doFirst {
-            val toolchains = file("${ndk.get()}/toolchains/llvm/prebuilt")
-            val host = toolchains.listFiles()?.singleOrNull { it.isDirectory }
-                ?: error("Install NDK ${android.ndkVersion} or set ANDROID_NDK_HOME.")
-            binary.get().asFile.parentFile.mkdirs()
-            val clang = host.resolve("bin/clang" + if (System.getProperty("os.name").startsWith("Windows")) ".exe" else "")
-            commandLine(
-                listOf(
-                    clang.absolutePath, "--target=aarch64-linux-android30", "-std=c17",
-                    "-O3", "-Wall", "-Wextra", "-Werror", "-fPIE", "-pie", "-Wl,-z,max-page-size=16384",
-                ) + extraFlags + sources.map { it.absolutePath } + listOf("-o", binary.get().asFile.absolutePath),
-            )
-        }
+fun registerNativeBinary(
+    taskName: String,
+    sourcePath: String,
+    assetName: String,
+    extraFlags: List<String> = emptyList(),
+    extraSources: List<String> = emptyList(),
+) = tasks.register<Exec>(taskName) {
+    val sources = (listOf(sourcePath) + extraSources).map(::file)
+    val binary = generatedNativeAssets.map { it.file("backend/$assetName") }
+    inputs.files(sources)
+    inputs.property("extraFlags", extraFlags)
+    inputs.property("ndkPath", ndk)
+    outputs.file(binary)
+    doFirst {
+        val toolchains = file("${ndk.get()}/toolchains/llvm/prebuilt")
+        val host = toolchains.listFiles()?.singleOrNull { it.isDirectory }
+            ?: error("Install NDK ${android.ndkVersion} or set ANDROID_NDK_HOME.")
+        binary.get().asFile.parentFile.mkdirs()
+        val clang = host.resolve("bin/clang" + if (System.getProperty("os.name").startsWith("Windows")) ".exe" else "")
+        commandLine(
+            listOf(
+                clang.absolutePath, "--target=aarch64-linux-android30", "-std=c17",
+                "-O3", "-Wall", "-Wextra", "-Werror", "-fPIE", "-pie", "-Wl,-z,max-page-size=16384",
+            ) + extraFlags + sources.map { it.absolutePath } + listOf("-o", binary.get().asFile.absolutePath),
+        )
     }
+}
+
 val buildLoadWorker = registerNativeBinary(
     "buildLoadWorker", "src/main/cpp/load.c", "load", listOf("-pthread"),
     listOf("src/main/cpp/openblas/sgemm_kernel_16x4.S"),

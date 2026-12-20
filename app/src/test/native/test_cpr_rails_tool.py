@@ -13,6 +13,14 @@ TEST_DIR = Path(__file__).resolve().parent
 SOURCE = TEST_DIR.parents[1] / "main" / "cpp" / "cpr_rails_tool.c"
 
 
+def compile_test_binary(source: Path, binary: Path):
+    subprocess.run([
+        *shlex.split(os.environ.get("CC", "cc")),
+        "-std=c17", "-O2", "-Wall", "-Wextra", "-Werror",
+        str(source), "-o", str(binary),
+    ], check=True)
+
+
 def build_elf64_single_load(vaddr: int, payload: bytes) -> bytes:
     phoff = 64
     data_off = 128
@@ -31,14 +39,7 @@ class CprRailsToolTests(unittest.TestCase):
         cls._build_dir = tempfile.TemporaryDirectory(prefix="suntuner-cpr-build-")
         cls.addClassCleanup(cls._build_dir.cleanup)
         cls.tool = Path(cls._build_dir.name) / "cpr_rails_tool"
-        subprocess.run(
-            [
-                *shlex.split(os.environ.get("CC", "cc")),
-                "-std=c17", "-O2", "-Wall", "-Wextra", "-Werror",
-                str(SOURCE), "-o", str(cls.tool),
-            ],
-            check=True,
-        )
+        compile_test_binary(SOURCE, cls.tool)
 
     def setUp(self):
         self._dir = tempfile.TemporaryDirectory(prefix="suntuner-cpr-test-")
@@ -46,6 +47,11 @@ class CprRailsToolTests(unittest.TestCase):
         self.root = Path(self._dir.name)
         self.qf = self.root / "qfprom.bin"
         self.qf.write_bytes(bytes(4096))
+
+    def test_shared_fuse_and_margin_rules(self):
+        binary = self.root / "cpr_shared_test"
+        compile_test_binary(TEST_DIR / "cpr_shared_test.c", binary)
+        subprocess.run([binary], check=True, timeout=5)
 
     def test_wrapping_64bit_elf_vaddr_does_not_hang(self):
         # Previously caused an infinite loop when base_va + sz wrapped UINT64_MAX.

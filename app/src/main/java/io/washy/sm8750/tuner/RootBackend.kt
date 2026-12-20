@@ -115,12 +115,17 @@ internal class RootBackend(private val context: Context) {
         }
     }
 
-    suspend fun read(): DevicePlan = parsePlan(command(listOf("read")), context)
+    private suspend fun <T> readReport(action: String, parse: (String) -> T): T {
+        val output = command(listOf(action))
+        return withContext(Dispatchers.Default) { parse(output) }
+    }
 
-    suspend fun readCprRails(): CprRailOverview = VoltagePlanService.parseReport(command(listOf("cpr_rails")))
+    suspend fun read(): DevicePlan = readReport("read") { parsePlan(it, context) }
+
+    suspend fun readCprRails(): CprRailOverview = readReport("cpr_rails", VoltagePlanService::parseReport)
 
     suspend fun readBenchmarkDevice(): BenchmarkDevice =
-        parseBenchmarkDevice(command(listOf("read_frequencies")), context)
+        readReport("read_frequencies") { parseBenchmarkDevice(it, context) }
 
     suspend fun readCrashLogs(): String = command(listOf("crash_logs"))
 
@@ -503,7 +508,10 @@ internal class RootBackend(private val context: Context) {
             "load", device.bootId, config.mask.toString(), config.threads.toString(), config.seconds.toString(),
             config.mode.argument, targetArg, config.workload.argument,
         )
-        return parseLoadStats(command(args, control, onLine), config, device.frequencies, allowExtraFrequencies, context)
+        val output = command(args, control, onLine)
+        return withContext(Dispatchers.Default) {
+            parseLoadStats(output, config, device.frequencies, allowExtraFrequencies, context)
+        }
     }
 
     private suspend fun command(

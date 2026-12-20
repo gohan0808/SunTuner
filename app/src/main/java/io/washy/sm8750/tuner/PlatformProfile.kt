@@ -173,17 +173,7 @@ internal data class PlatformProfile(
             voltageModels = listOf(SM8750_MODEL, SM8850_MODEL),
         )
 
-        val SM8845 = PlatformProfile(
-            family = "SM8845",
-            supported = true,
-            defaultTopology = CpuTopology.DUAL_6_2,
-            usesSysfsFrequencies = true,
-            strictVoltageModel = false,
-            estimatedScmiVoltage = true,
-            fixedLevelCountPerDomain = 16,
-            voltageModels = listOf(SM8750_MODEL, SM8850_MODEL),
-            skipPreLoadPlanReRead = true,
-        )
+        val SM8845 = SM8750P.copy(family = "SM8845", skipPreLoadPlanReRead = true)
 
         val SM8850 = PlatformProfile(
             family = "SM8850",
@@ -207,16 +197,7 @@ internal data class PlatformProfile(
             voltageModels = listOf(SM89XX_MODEL),
         )
 
-        val SM8975 = PlatformProfile(
-            family = "SM8975",
-            supported = true,
-            defaultTopology = CpuTopology.TRI_3_3_2,
-            usesSysfsFrequencies = true,
-            strictVoltageModel = true,
-            estimatedScmiVoltage = true,
-            fixedLevelCountPerDomain = null,
-            voltageModels = listOf(SM89XX_MODEL),
-        )
+        val SM8975 = SM8950.copy(family = "SM8975")
 
         fun forSocModel(socModel: String?): PlatformProfile {
             val upper = socModel?.trim()?.uppercase().orEmpty()

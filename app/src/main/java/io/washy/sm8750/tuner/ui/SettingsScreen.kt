@@ -26,6 +26,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
@@ -63,72 +64,69 @@ internal fun SettingsScreen(
         ) {
             Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
                 GroupSectionLabel(stringResource(R.string.settings_section_appearance))
-                Surface(
-                    modifier = Modifier.fillMaxWidth(),
+                SettingsChoices(
+                    options = ThemeMode.entries,
+                    selected = themeMode,
+                    onSelect = onThemeModeChange,
+                    label = { stringResource(it.labelRes) },
+                    title = stringResource(R.string.settings_theme_mode),
                     shape = listSegmentShape(0, 2),
-                    color = MaterialTheme.colorScheme.surfaceContainer,
-                ) {
-                    Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text(stringResource(R.string.settings_theme_mode), style = MaterialTheme.typography.titleSmall)
-                        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            for (option in ThemeMode.entries) {
-                                FilterChip(
-                                    selected = option == themeMode,
-                                    onClick = { onThemeModeChange(option) },
-                                    label = { Text(stringResource(option.labelRes)) },
-                                )
-                            }
-                        }
-                    }
-                }
-                Surface(
-                    modifier = Modifier.fillMaxWidth(),
+                )
+                SettingsChoices(
+                    options = ThemeAccent.entries,
+                    selected = accent,
+                    onSelect = onAccentChange,
+                    label = { stringResource(it.labelRes) },
+                    title = stringResource(R.string.settings_accent_color),
                     shape = listSegmentShape(1, 2),
-                    color = MaterialTheme.colorScheme.surfaceContainer,
-                ) {
-                    Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text(stringResource(R.string.settings_accent_color), style = MaterialTheme.typography.titleSmall)
-                        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            for (option in ThemeAccent.entries) {
-                                FilterChip(
-                                    selected = option == accent,
-                                    onClick = { onAccentChange(option) },
-                                    label = { Text(stringResource(option.labelRes)) },
-                                    leadingIcon = {
-                                        Box(Modifier.size(14.dp).background(option.swatch(dark), CircleShape))
-                                    },
-                                )
-                            }
-                        }
-                    }
-                }
+                    icon = { Box(Modifier.size(14.dp).background(it.swatch(dark), CircleShape)) },
+                )
             }
 
             Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
                 GroupSectionLabel(stringResource(R.string.settings_section_general))
-                Surface(
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = MaterialTheme.shapes.large,
-                    color = MaterialTheme.colorScheme.surfaceContainer,
-                ) {
-                    Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            for (option in AppLanguage.entries) {
-                                val label = option.nativeName ?: stringResource(R.string.language_system)
-                                FilterChip(
-                                    selected = option == language,
-                                    onClick = { onLanguageChange(option) },
-                                    label = { Text(label) },
-                                )
-                            }
-                        }
-                    }
-                }
+                SettingsChoices(
+                    options = AppLanguage.entries,
+                    selected = language,
+                    onSelect = onLanguageChange,
+                    label = { it.nativeName ?: stringResource(R.string.language_system) },
+                )
             }
 
             Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
                 GroupSectionLabel(stringResource(R.string.settings_section_about))
                 AboutSection(versionName, updateState, onCheckUpdate, onOpenUrl)
+            }
+        }
+    }
+}
+
+@Composable
+private fun <T> SettingsChoices(
+    options: List<T>,
+    selected: T,
+    onSelect: (T) -> Unit,
+    label: @Composable (T) -> String,
+    title: String? = null,
+    shape: Shape = MaterialTheme.shapes.large,
+    icon: (@Composable (T) -> Unit)? = null,
+) {
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = shape,
+        color = MaterialTheme.colorScheme.surfaceContainer,
+    ) {
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            if (title != null) Text(title, style = MaterialTheme.typography.titleSmall)
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                for (option in options) {
+                    FilterChip(
+                        selected = option == selected,
+                        onClick = { onSelect(option) },
+                        label = { Text(label(option)) },
+                        leadingIcon = if (icon == null) null else { { icon(option) } },
+                    )
+                }
             }
         }
     }

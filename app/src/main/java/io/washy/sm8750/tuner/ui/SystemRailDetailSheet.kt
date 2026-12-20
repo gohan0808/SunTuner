@@ -15,6 +15,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -384,8 +385,39 @@ private fun RailLevelTable(
                     modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
+                    Column(Modifier.weight(if (showComparison) 1.65f else 1f)) {
+                        Text(
+                            text = stringResource(cornerMeaningRes(level)),
+                            style = cellStyle.copy(fontWeight = FontWeight.Medium),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        Text(
+                            text = cornerTag(level),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = subtleColor,
+                            maxLines = 1,
+                        )
+                    }
+                    RailVoltageCell(
+                        high = level.stockHiMv,
+                        low = level.stockLoMv,
+                        closedLoop = rail.isClosedLoop,
+                        showUnit = !showComparison,
+                        weight = if (showComparison) FontWeight.Normal else FontWeight.SemiBold,
+                        color = if (showComparison) subtleColor else LocalContentColor.current,
+                        modifier = Modifier.weight(if (showComparison) 0.85f else 0.9f),
+                    )
                     if (showComparison) {
                         val delta = level.deltaHiMv
+                        RailVoltageCell(
+                            high = level.key7HiMv,
+                            low = level.key7LoMv,
+                            closedLoop = rail.isClosedLoop,
+                            showUnit = false,
+                            weight = if (delta != 0) FontWeight.SemiBold else FontWeight.Normal,
+                            modifier = Modifier.weight(0.85f),
+                        )
                         val deltaText = when {
                             delta < 0 -> "$delta mV"
                             delta > 0 -> "+$delta mV"
@@ -397,43 +429,6 @@ private fun RailLevelTable(
                             delta > 0 -> ext.danger
                             else -> subtleColor
                         }
-                        Column(Modifier.weight(1.65f)) {
-                            Text(
-                                text = stringResource(cornerMeaningRes(level)),
-                                style = cellStyle.copy(fontWeight = FontWeight.Medium),
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                            Text(
-                                text = cornerTag(level),
-                                style = MaterialTheme.typography.labelSmall,
-                                color = subtleColor,
-                                maxLines = 1,
-                            )
-                        }
-                        Column(Modifier.weight(0.85f), horizontalAlignment = Alignment.End) {
-                            Text("${level.stockHiMv}", style = cellStyle, color = subtleColor)
-                            if (rail.isClosedLoop && level.stockLoMv != level.stockHiMv) {
-                                Text(
-                                    stringResource(R.string.rails_floor_hint, level.stockLoMv),
-                                    style = MaterialTheme.typography.labelSmall.tabular(),
-                                    color = subtleColor,
-                                )
-                            }
-                        }
-                        Column(Modifier.weight(0.85f), horizontalAlignment = Alignment.End) {
-                            Text(
-                                text = "${level.key7HiMv}",
-                                style = cellStyle.copy(fontWeight = if (delta != 0) FontWeight.SemiBold else FontWeight.Normal),
-                            )
-                            if (rail.isClosedLoop && level.key7LoMv != level.key7HiMv) {
-                                Text(
-                                    stringResource(R.string.rails_floor_hint, level.key7LoMv),
-                                    style = MaterialTheme.typography.labelSmall.tabular(),
-                                    color = subtleColor,
-                                )
-                            }
-                        }
                         Text(
                             text = deltaText,
                             modifier = Modifier.weight(0.95f),
@@ -441,37 +436,35 @@ private fun RailLevelTable(
                             color = deltaColor,
                             textAlign = TextAlign.End,
                         )
-                    } else {
-                        Column(Modifier.weight(1f)) {
-                            Text(
-                                text = stringResource(cornerMeaningRes(level)),
-                                style = cellStyle.copy(fontWeight = FontWeight.Medium),
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                            Text(
-                                text = cornerTag(level),
-                                style = MaterialTheme.typography.labelSmall,
-                                color = subtleColor,
-                                maxLines = 1,
-                            )
-                        }
-                        Column(Modifier.weight(0.9f), horizontalAlignment = Alignment.End) {
-                            Text(
-                                text = "${level.stockHiMv} mV",
-                                style = cellStyle.copy(fontWeight = FontWeight.SemiBold),
-                            )
-                            if (rail.isClosedLoop && level.stockLoMv != level.stockHiMv) {
-                                Text(
-                                    stringResource(R.string.rails_floor_hint, level.stockLoMv),
-                                    style = MaterialTheme.typography.labelSmall.tabular(),
-                                    color = subtleColor,
-                                )
-                            }
-                        }
                     }
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun RailVoltageCell(
+    high: Int,
+    low: Int,
+    closedLoop: Boolean,
+    showUnit: Boolean,
+    weight: FontWeight,
+    modifier: Modifier = Modifier,
+    color: Color = LocalContentColor.current,
+) {
+    Column(modifier, horizontalAlignment = Alignment.End) {
+        Text(
+            text = if (showUnit) "$high mV" else high.toString(),
+            style = MaterialTheme.typography.bodyMedium.tabular().copy(fontWeight = weight),
+            color = color,
+        )
+        if (closedLoop && low != high) {
+            Text(
+                text = stringResource(R.string.rails_floor_hint, low),
+                style = MaterialTheme.typography.labelSmall.tabular(),
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
         }
     }
 }

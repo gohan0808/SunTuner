@@ -607,24 +607,28 @@ static size_t parse_cpr_bin_overrides(const uint8_t *xcfg, size_t xlen, CprOverr
     return 0;
 }
 
-static bool decode_fuse(const ElfView *ev, const QfpromStore *qf, uint64_t fuse_va,
-                        int32_t step_mul, bool is_signed, int32_t *out) {
-    *out = 0;
-    if (fuse_va == 0) return true;
-    uint16_t cnt = 0;
-    uint64_t arr = 0;
-    if (!elf_r16(ev, fuse_va + 8u, &cnt)) return false;
-    if (cnt == 0) return true;
-    if (cnt > 16u || !elf_r64(ev, fuse_va, &arr)) return false;
+typedef struct {
+    uint64_t addr;
+    uint32_t shift;
+    uint32_t mask;
+} FusePart;
 
+typedef struct {
+    uint16_t count;
+    FusePart parts[MAX_FUSE_PARTS];
+} FuseList;
+
+static bool decode_fuse_list(const QfpromStore *qf, const FuseList *fl,
+                             int32_t step_mul, bool is_signed, int32_t *out) {
+    *out = 0;
+    if (!fl || fl->count == 0u) return true;
+    if (fl->count > MAX_FUSE_PARTS) return false;
     uint32_t val = 0;
     uint32_t total_bits = 0;
-    for (uint16_t i = 0; i < cnt; i++) {
-        uint64_t addr = 0;
-        uint32_t shift = 0, mask = 0;
-        if (!elf_r64(ev, arr + (uint64_t)i * 16u, &addr)) return false;
-        if (!elf_r32(ev, arr + (uint64_t)i * 16u + 8u, &shift)) return false;
-        if (!elf_r32(ev, arr + (uint64_t)i * 16u + 12u, &mask)) return false;
+    for (uint16_t i = 0; i < fl->count; i++) {
+        uint64_t addr = fl->parts[i].addr;
+        uint32_t shift = fl->parts[i].shift;
+        uint32_t mask = fl->parts[i].mask;
         if (shift >= 32u) return false;
         uint32_t word = 0;
         if (!qfprom_read32(qf, addr, &word)) return false;
@@ -639,7 +643,6 @@ static bool decode_fuse(const ElfView *ev, const QfpromStore *qf, uint64_t fuse_
         val = (val << bw) | bits;
         total_bits += bw;
     }
-
     if (is_signed && total_bits > 0u) {
         uint32_t mb = total_bits - 1u;
         uint32_t mag = val & ((1u << mb) - 1u);
@@ -653,6 +656,52 @@ static bool decode_fuse(const ElfView *ev, const QfpromStore *qf, uint64_t fuse_
     return true;
 }
 
+static bool decode_fuse(const ElfView *ev, const QfpromStore *qf, uint64_t fuse_va,
+                        int32_t step_mul, bool is_signed, int32_t *out) {
+    *out = 0;
+    if (fuse_va == 0) return true;
+    uint16_t cnt = 0;
+    uint64_t arr = 0;
+    if (!elf_r16(ev, fuse_va + 8u, &cnt)) return false;
+    if (cnt == 0) return true;
+    if (cnt > MAX_FUSE_PARTS || !elf_r64(ev, fuse_va, &arr)) return false;
+
+    FuseList list = {.count = cnt};
+    for (uint16_t i = 0; i < cnt; i++) {
+        uint64_t entry = arr + (uint64_t)i * 16u;
+        FusePart *part = &list.parts[i];
+        if (!elf_r64(ev, entry, &part->addr) ||
+            !elf_r32(ev, entry + 8u, &part->shift) ||
+            !elf_r32(ev, entry + 12u, &part->mask)) return false;
+    }
+    return decode_fuse_list(qf, &list, step_mul, is_signed, out);
+}
+
+typedef struct {
+    uint8_t rmin, rmax;
+    uint8_t fmin, fmax;
+} MarginRange;
+
+/* Both formats prefer the first exact match. For SM8845 and other tables
+ * without one, retry with the last matching revision's upper foundry ID. */
+static int margin_index(const MarginRange *ranges, uint8_t count,
+                        uint32_t revision, uint32_t foundry) {
+    int fallback = -1;
+    for (int i = 0; i < count; i++) {
+        const MarginRange *range = &ranges[i];
+        if (revision < range->rmin || revision > range->rmax) continue;
+        if (foundry >= range->fmin && foundry <= range->fmax) return i;
+        fallback = range->fmax;
+    }
+    if (fallback < 0) return -1;
+    for (int i = 0; i < count; i++) {
+        const MarginRange *range = &ranges[i];
+        if (revision >= range->rmin && revision <= range->rmax &&
+            fallback >= range->fmin && fallback <= range->fmax) return i;
+    }
+    return -1;
+}
+
 static bool get_margin_adj(const ElfView *ev, uint32_t cpr_rev, uint32_t foundry,
                            uint64_t margins_va, MarginAdj *out) {
     if (margins_va == 0) return false;
@@ -662,52 +711,21 @@ static bool get_margin_adj(const ElfView *ev, uint32_t cpr_rev, uint32_t foundry
         return false;
     }
 
-    /* Match Qualcomm cpr_utils_get_margin_adj:
-     * 1) Try exact (foundry, cpr_rev).
-     * 2) If not found, compute fallback foundry = fmax of the last entry matching cpr_rev
-     *    (required for SM8845 Molokai where all margin rows use fmin=1, fmax=1).
-     */
-    uint32_t target_foundry = foundry;
-    bool foundry_ok = false;
-    uint32_t fallback_foundry = 0u;
-    bool has_rev_match = false;
+    MarginRange ranges[UINT8_MAX];
     for (uint8_t i = 0; i < cnt; i++) {
-        uint64_t e = arr + (uint64_t)i * 24u;
-        uint8_t rmin = 0, rmax = 0, fmin = 0, fmax = 0;
-        if (!elf_r8(ev, e + 0, &rmin) || !elf_r8(ev, e + 1, &rmax) ||
-            !elf_r8(ev, e + 2, &fmin) || !elf_r8(ev, e + 3, &fmax)) {
-            return false;
-        }
-        if (cpr_rev >= rmin && cpr_rev <= rmax) {
-            has_rev_match = true;
-            fallback_foundry = fmax;
-            if (foundry >= fmin && foundry <= fmax) {
-                foundry_ok = true;
-            }
-        }
+        uint64_t entry = arr + (uint64_t)i * 24u;
+        MarginRange *range = &ranges[i];
+        if (!elf_r8(ev, entry, &range->rmin) || !elf_r8(ev, entry + 1u, &range->rmax) ||
+            !elf_r8(ev, entry + 2u, &range->fmin) || !elf_r8(ev, entry + 3u, &range->fmax)) return false;
     }
-    if (!has_rev_match) return false;
-    if (!foundry_ok) target_foundry = fallback_foundry;
-
-    for (uint8_t i = 0; i < cnt; i++) {
-        uint64_t e = arr + (uint64_t)i * 24u;
-        uint8_t rmin = 0, rmax = 0, fmin = 0, fmax = 0;
-        if (!elf_r8(ev, e + 0, &rmin) || !elf_r8(ev, e + 1, &rmax) ||
-            !elf_r8(ev, e + 2, &fmin) || !elf_r8(ev, e + 3, &fmax)) {
-            return false;
-        }
-        if (target_foundry >= fmin && target_foundry <= fmax && cpr_rev >= rmin && cpr_rev <= rmax) {
-            if (!elf_rs32(ev, e + 4, &out->open_margin) ||
-                !elf_rs32(ev, e + 8, &out->closed_margin) ||
-                !elf_rs32(ev, e + 12, &out->aging_deduct) ||
-                !elf_rs32(ev, e + 16, &out->slt_margin) ||
-                !elf_rs32(ev, e + 20, &out->max_floor_to_ceil)) {
-                return false;
-            }
-            return true;
-        }
-    }
-    return false;
+    int index = margin_index(ranges, cnt, cpr_rev, foundry);
+    if (index < 0) return false;
+    uint64_t entry = arr + (uint64_t)index * 24u;
+    return elf_rs32(ev, entry + 4u, &out->open_margin) &&
+           elf_rs32(ev, entry + 8u, &out->closed_margin) &&
+           elf_rs32(ev, entry + 12u, &out->aging_deduct) &&
+           elf_rs32(ev, entry + 16u, &out->slt_margin) &&
+           elf_rs32(ev, entry + 20u, &out->max_floor_to_ceil);
 }
 
 static bool version_matches(const ElfView *ev, uint64_t ver_va, uint32_t chip_ver) {
@@ -1138,25 +1156,6 @@ static bool br_skip(BufReader *r, size_t n) {
 }
 
 typedef struct {
-    uint64_t addr;
-    uint32_t shift;
-    uint32_t mask;
-} FusePart;
-
-typedef struct {
-    uint16_t count;
-    FusePart parts[MAX_FUSE_PARTS];
-} FuseList;
-
-typedef struct {
-    uint8_t rmin;
-    uint8_t rmax;
-    uint8_t fmin;
-    uint8_t fmax;
-    MarginAdj adj;
-} MarginRow;
-
-typedef struct {
     uint32_t interp;
     uint32_t freq;
     uint32_t ceil_uv;
@@ -1167,7 +1166,8 @@ typedef struct {
     uint32_t corner;
     uint32_t fref;
     uint8_t nmargins;
-    MarginRow margins[MAX_MARGINS];
+    MarginRange ranges[MAX_MARGINS];
+    MarginAdj margins[MAX_MARGINS];
     bool has_fuse[5];
     FuseList fuses[5];
     uint8_t nsubs;
@@ -1194,72 +1194,6 @@ typedef struct {
     uint32_t crc_mini;
     uint32_t crc_full;
 } V300RailSet;
-
-static bool decode_fuse_list(const QfpromStore *qf, const FuseList *fl,
-                             int32_t step_mul, bool is_signed, int32_t *out) {
-    *out = 0;
-    if (!fl || fl->count == 0u) return true;
-    uint32_t val = 0;
-    uint32_t total_bits = 0;
-    for (uint16_t i = 0; i < fl->count; i++) {
-        uint64_t addr = fl->parts[i].addr;
-        uint32_t shift = fl->parts[i].shift;
-        uint32_t mask = fl->parts[i].mask;
-        if (shift >= 32u) return false;
-        uint32_t word = 0;
-        if (!qfprom_read32(qf, addr, &word)) return false;
-        uint32_t m = mask >> shift;
-        uint32_t bw = 0;
-        while (m > 0u) {
-            bw++;
-            m >>= 1u;
-        }
-        if (bw == 0u || total_bits + bw > 31u) return false;
-        uint32_t bits = (word & mask) >> shift;
-        val = (val << bw) | bits;
-        total_bits += bw;
-    }
-    if (is_signed && total_bits > 0u) {
-        uint32_t mb = total_bits - 1u;
-        uint32_t mag = val & ((1u << mb) - 1u);
-        int32_t res = (int32_t)mag * step_mul;
-        if ((val >> mb) & 1u) res = -res;
-        *out = res;
-    } else {
-        uint32_t mask = (total_bits >= 32u) ? 0xffffffffu : ((1u << total_bits) - 1u);
-        *out = (int32_t)(val & mask) * step_mul;
-    }
-    return true;
-}
-
-static bool select_margin_row(const MarginRow *rows, uint8_t cnt,
-                              uint32_t cpr_rev, uint32_t foundry, MarginAdj *out) {
-    if (!rows || cnt == 0u) return false;
-    uint32_t target_foundry = foundry;
-    bool foundry_ok = false;
-    uint32_t fallback_foundry = 0u;
-    bool has_rev_match = false;
-    for (uint8_t i = 0; i < cnt; i++) {
-        if (cpr_rev >= rows[i].rmin && cpr_rev <= rows[i].rmax) {
-            has_rev_match = true;
-            fallback_foundry = rows[i].fmax;
-            if (foundry >= rows[i].fmin && foundry <= rows[i].fmax) {
-                foundry_ok = true;
-            }
-        }
-    }
-    if (!has_rev_match) return false;
-    if (!foundry_ok) target_foundry = fallback_foundry;
-
-    for (uint8_t i = 0; i < cnt; i++) {
-        if (target_foundry >= rows[i].fmin && target_foundry <= rows[i].fmax &&
-            cpr_rev >= rows[i].rmin && cpr_rev <= rows[i].rmax) {
-            *out = rows[i].adj;
-            return true;
-        }
-    }
-    return false;
-}
 
 static bool br_read_fuse_parts(BufReader *r, uint16_t cnt, FuseList *out) {
     if (out) out->count = 0;
@@ -1327,16 +1261,12 @@ static bool parse_v300_vp_variant(const uint8_t *buf, size_t len, V300Rail *rail
                     return false;
                 }
                 if (md->nmargins < MAX_MARGINS) {
-                    MarginRow *row = &md->margins[md->nmargins++];
-                    row->rmin = rmin;
-                    row->rmax = rmax;
-                    row->fmin = fnd;
-                    row->fmax = fnd;
-                    row->adj.open_margin = om;
-                    row->adj.closed_margin = cm;
-                    row->adj.max_floor_to_ceil = ftc;
-                    row->adj.aging_deduct = age;
-                    row->adj.slt_margin = slt;
+                    uint8_t index = md->nmargins++;
+                    md->ranges[index] = (MarginRange){rmin, rmax, fnd, fnd};
+                    md->margins[index] = (MarginAdj){
+                        .open_margin = om, .closed_margin = cm, .max_floor_to_ceil = ftc,
+                        .aging_deduct = age, .slt_margin = slt,
+                    };
                 }
             }
         }
@@ -1665,8 +1595,10 @@ static bool compute_v300_rail_uv(const V300Rail *rail, const QfpromStore *qf,
             has_quot_fuses = true;
         }
         has_off_fuse[m] = md->has_fuse[4];
-        has_adj_mode[m] = select_margin_row(md->margins, md->nmargins, rev, foundry_id, &mode_adj[m]);
+        int index = margin_index(md->ranges, md->nmargins, rev, foundry_id);
+        has_adj_mode[m] = index >= 0;
         if (has_adj_mode[m]) {
+            mode_adj[m] = md->margins[index];
             /* BOOT.XBL.3.0 unconditionally folds aging_deduct into open_margin during init,
              * and additionally folds slt_margin when CDT Platform Key 7 != 0. */
             eff_open_margin[m] = (int64_t)mode_adj[m].open_margin

@@ -407,7 +407,7 @@ internal fun BenchmarkScreen(
                                 )
                             }
                         }
-                        RunKpiGrid(summary = run.summarizeStress(), run = run)
+                        RunKpiGrid(summary = run.summary, run = run)
                         Surface(
                             onClick = { detailsSheetOpen = true },
                             modifier = Modifier.fillMaxWidth(),

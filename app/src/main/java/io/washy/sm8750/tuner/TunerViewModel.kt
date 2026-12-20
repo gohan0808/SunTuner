@@ -168,8 +168,13 @@ internal class TunerViewModel(app: Application) : AndroidViewModel(app) {
             _state.update { it.copy(error = str(R.string.backend_err_unsupported_soc)) }
             return
         }
-        refreshCprRails()
         launchOperation(Operation.READING, str(R.string.status_reading)) {
+            refreshCprRails()
+            refreshDevicePlan()
+        }
+    }
+
+    private suspend fun refreshDevicePlan() {
         val wasUncertain = _state.value.cdtUncertain
         val recovery = try {
             val recovered = backend.retryCdtRecovery(appendFailureLog = wasUncertain)
@@ -220,7 +225,7 @@ internal class TunerViewModel(app: Application) : AndroidViewModel(app) {
             _state.update {
                 it.copy(plan = null, error = recoveryMessage)
             }
-            return@launchOperation
+            return
         }
         try {
             val plan = backend.read()
@@ -235,7 +240,6 @@ internal class TunerViewModel(app: Application) : AndroidViewModel(app) {
             _state.update { it.copy(benchmarkDevice = cpu?.afterVoltageRead(success = false)) }
             if (recoveryMessage == null) throw e
             throw IllegalStateException(str(R.string.cdt_recovered_plan_failed, recoveryMessage), e)
-        }
         }
     }
 

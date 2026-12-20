@@ -105,7 +105,7 @@ internal fun RunKpiGrid(
 
 @Composable
 internal fun RunTechnicalDetails(run: LoadRun) {
-    val summary = run.summarizeStress()
+    val summary = run.summary
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Surface(Modifier.fillMaxWidth(), shape = MaterialTheme.shapes.large, color = MaterialTheme.colorScheme.surfaceContainer) {
             Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {

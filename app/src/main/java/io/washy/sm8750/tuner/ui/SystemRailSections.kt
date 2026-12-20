@@ -89,10 +89,7 @@ internal fun LazyListScope.systemRailSections(
         return
     }
 
-    val grouped = OrderedRailGroups.mapNotNull { (cat, titleRes) ->
-        val items = overview.rails.filter { descriptorForRail(it.id, it.rawName).category == cat }
-        if (items.isEmpty()) null else Triple(cat, titleRes, items)
-    }
+    val railsByCategory = overview.rails.groupBy { descriptorForRail(it.id, it.rawName).category }
 
     item(key = "rails_header") {
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -126,7 +123,8 @@ internal fun LazyListScope.systemRailSections(
         }
     }
 
-    for ((cat, titleRes, rails) in grouped) {
+    for ((cat, titleRes) in OrderedRailGroups) {
+        val rails = railsByCategory[cat] ?: continue
         item(key = "rails_group_${cat.name}") {
             Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
                 GroupSectionLabel(stringResource(titleRes))

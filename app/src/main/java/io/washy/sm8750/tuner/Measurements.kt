@@ -91,40 +91,45 @@ internal data class BenchmarkDevice(
     }
 }
 
+private class CpuReport(val lines: List<String>) {
+    fun field(name: String) = lines.single { it.startsWith("$name ") }.removePrefix("$name ")
+
+    fun optionalField(name: String) = lines.singleOrNull { it.startsWith("$name ") }?.removePrefix("$name ")
+
+    // Legacy SM8750 reports omit PLAN_MODEL. This default is for decoding only.
+    val model = optionalField("PLAN_MODEL") ?: "SM8750"
+    val profile = PlatformProfile.forSocModel(model)
+    val topology = optionalField("TOPOLOGY")?.let(CpuTopology::parse) ?: profile.defaultTopology
+    val online = field("ONLINE").split(',').flatMap { range ->
+        range.substringBefore('-').toInt()..range.substringAfter('-', range).toInt()
+    }.toSet()
+}
+
 internal fun parseBenchmarkDevice(output: String, context: Context): BenchmarkDevice =
     parseBenchmarkDevice(output) { id, args -> context.localizedString(id, *args) }
 
 internal fun parseBenchmarkDevice(
     output: String,
     str: (Int, Array<out Any>) -> String = { id, args -> "res#$id(${args.joinToString()})" },
-): BenchmarkDevice {
-    val lines = output.lineSequence().map(String::trim).toList()
-    fun value(tag: String) = lines.single { it.startsWith("$tag ") }.removePrefix("$tag ")
-    fun optionalValue(tag: String) = lines.singleOrNull { it.startsWith("$tag ") }?.removePrefix("$tag ")
-
-    val profile = PlatformProfile.forSocModel(optionalValue("PLAN_MODEL") ?: "SM8750")
-    val topology = optionalValue("TOPOLOGY")?.let(CpuTopology::parse) ?: profile.defaultTopology
-    val online = value("ONLINE").split(',').flatMap {
-        it.substringBefore('-').toInt()..it.substringAfter('-', it).toInt()
-    }.toSet()
-    val bootId = value("BOOT")
+): BenchmarkDevice = with(CpuReport(output.lineSequence().map(String::trim).toList())) {
+    val bootId = field("BOOT")
     require(bootId.isNotBlank() && online.isNotEmpty() && online.all { it in topology.allCores }) {
         str(R.string.error_cpu_topology_incomplete, emptyArray())
     }
     val activeClusters = topology.clusters.filter { cluster -> cluster.cores.any { it in online } }
     val frequencies = activeClusters.associate { cluster ->
-        val points = value("POLICY ${cluster.policy}").split(Regex("\\s+")).map(String::toInt)
+        val points = field("POLICY ${cluster.policy}").split(Regex("\\s+")).map(String::toInt)
         require(points.isNotEmpty() && points.all { it > 0 }) {
             str(R.string.error_policy_freq_invalid, arrayOf(cluster.policy))
         }
         cluster.domain to points.distinct().sorted()
     }
-    return BenchmarkDevice(
+    BenchmarkDevice(
         bootId = bootId,
         online = online,
         frequencies = frequencies,
-        fixedModule = ModuleAvailability.parse(value("FIXED")),
-        voltageModule = ModuleAvailability.parse(value("VOLTAGE")),
+        fixedModule = ModuleAvailability.parse(field("FIXED")),
+        voltageModule = ModuleAvailability.parse(field("VOLTAGE")),
         topology = topology,
     )
 }
@@ -251,7 +256,7 @@ internal data class LoadRun(
     val thermalStart: Int?,
     val thermalEnd: Int?,
 ) {
-    fun summarizeStress(): StressSummary = computeStressSummary(plan, stats, config.topology)
+    val summary: StressSummary by lazy { computeStressSummary(plan, stats, config.topology) }
 }
 
 private fun voltageSourceForCoverage(cov: Double, hasPlan: Boolean): VoltageSourceKind = when {
@@ -332,15 +337,7 @@ internal fun parsePlan(output: String, context: Context): DevicePlan =
 internal fun parsePlan(
     output: String,
     str: (Int, Array<out Any>) -> String = { id, args -> "res#$id(${args.joinToString()})" },
-): DevicePlan {
-    val lines = output.lines()
-    fun field(name: String) = lines.single { it.startsWith("$name ") }.substringAfter(' ')
-    fun optionalField(name: String) = lines.singleOrNull { it.startsWith("$name ") }?.substringAfter(' ')
-
-    // Legacy SM8750 reports omit PLAN_MODEL. This default is for decoding only.
-    val model = optionalField("PLAN_MODEL") ?: "SM8750"
-    val profile = PlatformProfile.forSocModel(model)
-    val topology = optionalField("TOPOLOGY")?.let(CpuTopology::parse) ?: profile.defaultTopology
+): DevicePlan = with(CpuReport(output.lines())) {
     val expectedDomains = topology.domains
     val inferVoltageModel = profile.voltageModels.size > 1
 
@@ -369,10 +366,6 @@ internal fun parsePlan(
         return levels
     }
 
-    val online = field("ONLINE").split(',').flatMap {
-        val first = it.substringBefore('-').toInt()
-        first..it.substringAfter('-', it).toInt()
-    }.toSet()
     val reported = rows("current")
     val (chosenModel, current) = if (inferVoltageModel) {
         // Accept a coefficient model only when it uniquely explains the complete reported plan.
@@ -402,7 +395,7 @@ internal fun parsePlan(
     }
     require(lines.contains("END")) { str(R.string.error_scmi_read_incomplete, emptyArray()) }
 
-    return DevicePlan(
+    DevicePlan(
         bootId = field("BOOT"),
         state = state,
         cdtDisk = field("CDT_DISK"),
