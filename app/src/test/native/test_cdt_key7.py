@@ -119,6 +119,65 @@ class CdtKey7Tests(unittest.TestCase):
             args += ("--require-template",)
         return dict(line.split("=", 1) for line in self.call(*args).splitlines())
 
+    def xbl_ring(self, line, seq=562):
+        data = bytearray(131072)
+        offset = 4096 + (seq - 1) % 7 * 16384
+        struct.pack_into("<4s6I", data, 0, b"IMTL", 1, 4096, seq, 16384, offset, len(data))
+        for number, message in ((seq - 1, "CDT not found in any storage media"), (seq, line)):
+            start = 4096 + (number - 1) % 7 * 16384
+            marker = f"LOG_START-{number:010d}\r\n"
+            text = f"\r\n{marker}B - 510936 - {marker}B - 539209 - {message}\r\n".encode()
+            data[start:start+len(text)] = text
+        self.platform_env["SUNTUNER_XBL_SC_LOG"] = str(self.dev.parent / "ring")
+        return data
+
+    def test_xbl_latest_slot_and_platform_match(self):
+        self.dev.write_bytes(cdt_image(bytes.fromhex("05 08 01 00 00 00 01 07 01")))
+        version = "CDT Version:5,Platform ID:8,Major ID:1,Minor ID:0,Subtype:0"
+        for line, state in [(version, "matched"), (version.replace("Version:5", "Version:6"), "conflict"),
+                            (version.replace("ID:8", "ID:11"), "conflict"),
+                            ("CDT not found in any storage media", "not_found"), ("no version", "unknown")]:
+            with self.subTest(line=line):
+                data = self.xbl_ring(line, seq=561)
+                (self.dev.parent / "ring").write_bytes(data)
+                result = self.status()
+                self.assertEqual(result["XBL_CDT"], state)
+                self.assertEqual(result["BOOT_CDT"], "unknown")
+                log = self.call("bootlog")
+                self.assertIn("LOG_START-0000000561", log)
+                self.assertNotIn("LOG_START-0000000560", log)
+
+    def test_xbl_rejects_stale_misaligned_or_truncated_slots(self):
+        data = self.xbl_ring("CDT not found in any storage media")
+        path = self.dev.parent / "ring"
+        for offset in (0, 4, 8, 12, 16, 20, 24, 20480 + 21):
+            with self.subTest(offset=offset):
+                damaged = data.copy()
+                damaged[offset] ^= 1
+                path.write_bytes(damaged)
+                self.call("bootlog", success=False)
+                self.assertEqual(self.status()["XBL_CDT"], "unknown")
+        path.write_bytes(data[:-1])
+        self.call("bootlog", success=False)
+
+    def test_xbl_skips_record_from_another_proc_boot(self):
+        data = self.xbl_ring("CDT not found in any storage media")
+        (self.dev.parent / "ring").write_bytes(data)
+        proc = self.dev.parent / "proc.log"
+        self.platform_env["CDT_TEST_PROC_LOG"] = str(proc)
+        proc.write_text("B - LOG_START-0000000563\n")
+        self.assertEqual(self.status()["XBL_CDT"], "unknown")
+        proc.write_text("B - LOG_START-0000000562\n")
+        self.assertEqual(self.status()["XBL_CDT"], "not_found")
+
+    def test_xbl_does_not_supply_empty_cdt_template(self):
+        before = self.status()
+        data = self.xbl_ring("CDT Version:5,Platform ID:8,Major ID:1,Minor ID:0,Subtype:0")
+        (self.dev.parent / "ring").write_bytes(data)
+        after = self.status()
+        self.assertEqual(after.pop("XBL_CDT_VERSION"), "5")
+        self.assertEqual(before, after)
+
     def enable(self, identity=V6_MTP, *, success=True, require_template=False):
         args = ("--require-template",) if require_template else ()
         return self.call(

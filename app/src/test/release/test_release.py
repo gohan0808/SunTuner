@@ -42,7 +42,8 @@ class ReleaseTests(unittest.TestCase):
         )
         fields = dict(re.findall(r"(\w+)='([^']*)'", output.splitlines()[0]))
         notes = (ROOT / "CHANGELOG.md").read_text(encoding="utf-8").split("\n## ")[1:]
-        version = os.environ.get("RELEASE_VERSION", notes[0].splitlines()[0])
+        latest = next(entry.splitlines()[0] for entry in notes if not entry.startswith("Unreleased\n"))
+        version = os.environ.get("RELEASE_VERSION", latest)
         self.assertEqual(fields["name"], "io.washy.sm8750.tuner")
         self.assertEqual(fields["versionName"], version)
         gradle = (ROOT / "app/build.gradle.kts").read_text(encoding="utf-8")

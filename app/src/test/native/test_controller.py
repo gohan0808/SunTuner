@@ -34,7 +34,7 @@ class ControllerTests(unittest.TestCase):
         (self.root / "cdt_tool").write_text("""#!/bin/sh
 case "$1" in
     recover) rm -f "$3.transaction"; echo "CDT_RECOVERY=$RECOVERY" ;;
-    status) [ "$DISK" != unreadable ] || exit 1; echo "CDT_DISK=$DISK"; echo "CDT_LAYOUT_CAN_ENABLE=${LAYOUT:-0}" ;;
+    status) [ "$DISK" != unreadable ] || exit 1; echo "CDT_DISK=$DISK"; echo "XBL_CDT=${XBL:-unknown}"; echo "CDT_LAYOUT_CAN_ENABLE=${LAYOUT:-0}" ;;
     build) echo image > "$4" ;;
     enable) echo "CDT_ACTION=enabled_verified"; echo "CDT_RESULT=verified" ;;
     *) exit 99 ;;
@@ -314,8 +314,9 @@ if [ "$action" = test_module ]; then kernel_module_asset "$1"; exit; fi
         for boot in (BOOT, "prior", ""):
             with self.subTest(boot=boot):
                 baseline.write_text(f"# boot_id={boot}\n" + snapshot.read_text())
-                result = self.invoke("read", SOC="SM8750", INSERT="scmi", REMOVE="yes", DISK="slt_enabled")
+                result = self.invoke("read", SOC="SM8750", XBL="matched", INSERT="scmi", REMOVE="yes", DISK="slt_enabled")
                 self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertIn("XBL_CDT matched", result.stdout)
                 self.assertEqual("CDT_PENDING_REBOOT 1" in result.stdout, boot == BOOT)
                 self.assertEqual("BASELINE_PREVIOUS_BOOT 1" in result.stdout, boot == "prior")
                 self.assertEqual("BEGIN baseline" in result.stdout, boot != BOOT)

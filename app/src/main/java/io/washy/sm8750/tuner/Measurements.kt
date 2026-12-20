@@ -54,6 +54,7 @@ internal data class DevicePlan(
     val cdtFlashSupported: Boolean = true,
     val cdtPendingReboot: Boolean = false,
     val baselinePreviousBoot: Boolean = false,
+    val xblCdt: String = "unknown",
 )
 
 internal enum class ModuleAvailability {
@@ -409,6 +410,7 @@ internal fun parsePlan(
         hasCdtBackup = field("CDT_HAS_BACKUP") == "1",
         cdtPlatform = field("CDT_PLATFORM"),
         bootCdt = field("BOOT_CDT"),
+        xblCdt = optionalField("XBL_CDT") ?: "unknown",
         bootPlatformInfo = field("BOOT_PLATFORM_INFO"),
         apnsSlot = field("APNS_SLOT"),
         baselineSource = if (baseline == null) BaselineSource.NONE else declaredBaselineSource,

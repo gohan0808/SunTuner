@@ -467,6 +467,7 @@
     <string name="rails_pill_active">有効 · %1$d/%2$d 系統</string>
     <string name="rails_sheet_state_stock">純正</string>
     <string name="rails_state_inferred">CPU 曲線から適用を推定</string>
+    <string name="rails_state_loaded">CDT 読込済み・効果未確認</string>
     <string name="rails_state_unconfirmed">適用状況を確認できません</string>
     <string name="rails_sheet_state_pending">再起動後に有効</string>
     <string name="rails_sheet_state_active">有効</string>

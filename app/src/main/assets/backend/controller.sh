@@ -583,6 +583,7 @@ inspect_state() {
     cdt_dev=$(find_cdt_dev) || die "未找到 /dev/block/by-name/cdt 分区"
     cdt_tool status "$cdt_dev" "$persistent/cdt-orig.bin" > "$work/cdt.status" ||
         die "读取 CDT 分区状态失败"
+    xbl_cdt=unknown
     boot_cdt=unknown
     boot_platform_info=unknown
     read_cdt_status "$work/cdt.status"
@@ -606,6 +607,7 @@ read_cdt_status() {
             CDT_LAYOUT_CAN_ENABLE) cdt_layout_can_enable=$v ;;
             CDT_BACKUP_STATUS) cdt_backup_status=$v ;;
             BOOT_CDT) boot_cdt=$v ;;
+            XBL_CDT) xbl_cdt=$v ;;
             BOOT_PLATFORM_INFO) boot_platform_info=$v ;;
         esac
     done < "$1"
@@ -796,6 +798,7 @@ emit_report() {
     printf 'BOOT %s\nSTATE %s\nCDT_DISK %s\nCDT_KEY7 %s\nCDT_HAS_BACKUP %s\nCDT_PLATFORM %s\nBOOT_CDT %s\nBOOT_PLATFORM_INFO %s\nAPNS_SLOT %s\nONLINE %s\nBASELINE_SOURCE %s\n' \
         "$boot" "$state" "$cdt_disk" "$cdt_key7" "$has_backup" "$cdt_platform" \
         "$boot_cdt" "$boot_platform_info" "$apns_slot" "$online" "$baseline_source"
+    printf 'XBL_CDT %s\n' "$xbl_cdt"
     topology_line
     flash_supported=1
     if is_sm8850 || is_sm89xx; then
@@ -1266,7 +1269,7 @@ collect_diagnostics() {
     fi
 
     printf '\n[bootloader log excerpt]\n'
-    if head -c 262144 /proc/bootloader_log > "$work/boot.log" 2>/dev/null ||
+    if { head -c 262144 /proc/bootloader_log > "$work/boot.log" 2>/dev/null && [ -s "$work/boot.log" ]; } ||
         { [ -r "$bundle/cdt_tool" ] && cp "$bundle/cdt_tool" "$work/bootlog_tool" 2>/dev/null &&
           chmod 700 "$work/bootlog_tool" && "$work/bootlog_tool" bootlog > "$work/boot.log" 2>/dev/null &&
           [ -s "$work/boot.log" ]; }; then

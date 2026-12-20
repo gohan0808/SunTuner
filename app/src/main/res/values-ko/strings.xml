@@ -467,6 +467,7 @@
     <string name="rails_pill_active">적용됨 · %1$d/%2$d 레일</string>
     <string name="rails_sheet_state_stock">순정</string>
     <string name="rails_state_inferred">CPU 곡선 기준 적용 추정</string>
+    <string name="rails_state_loaded">CDT 로드됨 · 효과 미확인</string>
     <string name="rails_state_unconfirmed">적용 여부 확인 불가</string>
     <string name="rails_sheet_state_pending">재부팅 후 적용</string>
     <string name="rails_sheet_state_active">적용됨</string>

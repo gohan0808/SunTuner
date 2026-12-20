@@ -61,6 +61,7 @@ internal fun RailDetailSheet(
 
     val stateLabel = when (key7State) {
         RailKey7State.ACTIVE -> stringResource(R.string.rails_sheet_state_active)
+        RailKey7State.LOADED -> stringResource(R.string.rails_state_loaded)
         RailKey7State.INFERRED -> stringResource(R.string.rails_state_inferred)
         RailKey7State.UNCONFIRMED -> stringResource(R.string.rails_state_unconfirmed)
         RailKey7State.PENDING_REBOOT -> stringResource(R.string.rails_sheet_state_pending)

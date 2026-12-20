@@ -812,62 +812,70 @@ static uint32_t bootlog_le32(const unsigned char *p) {
     return (uint32_t)p[0] | ((uint32_t)p[1] << 8) | ((uint32_t)p[2] << 16) | ((uint32_t)p[3] << 24);
 }
 
-static int read_xbl_sc_bootlog(char *out, size_t cap) {
+enum { XBL_RING_SIZE = 131072, XBL_HEADER = 4096, XBL_SLOT = 16384 };
+
+static int log_sequence_matches(const char *text, uint32_t seq) {
+    char expected[32];
+    int length = snprintf(expected, sizeof(expected), "LOG_START-%010u", seq);
+    const char *marker = strstr(text, "LOG_START-");
+    if (!marker) return 0;
+    do {
+        if (strncmp(marker, expected, length) != 0 ||
+            (marker[length] != '\r' && marker[length] != '\n')) return 0;
+        marker = strstr(marker + length, "LOG_START-");
+    } while (marker);
+    return 1;
+}
+
+static int read_xbl_sc_bootlog(char *out, size_t cap, const char *proc_log) {
     static const char *paths[] = {
         "/dev/block/by-name/xbl_sc_logs",
         "/dev/block/bootdevice/by-name/xbl_sc_logs",
     };
-    static unsigned char part[256 * 1024];
-    const size_t header_size = 4096;
-    const size_t slot_size = 16384;
-    size_t path_count = sizeof(paths) / sizeof(paths[0]);
-    const char *override_path = getenv("SUNTUNER_XBL_SC_LOG");
-    if (override_path && *override_path) {
-        paths[0] = override_path;
-        path_count = 1;
+    uint8_t *part = NULL;
+    size_t total = 0;
+    for (size_t i = 0; i < sizeof(paths) / sizeof(paths[0]); ++i) {
+        if (read_file(paths[i], &part, &total, XBL_RING_SIZE) == 0) break;
     }
+    int rc = -1;
+    if (total != XBL_RING_SIZE || cap <= XBL_SLOT || memcmp(part, "IMTL", 4) ||
+        bootlog_le32(part + 4) != 1 || bootlog_le32(part + 8) != XBL_HEADER ||
+        bootlog_le32(part + 16) != XBL_SLOT || bootlog_le32(part + 24) != total) goto done;
 
-    for (size_t pi = 0; pi < path_count; pi++) {
-        int fd = open(paths[pi], O_RDONLY);
-        if (fd < 0) continue;
-        size_t total = 0;
-        while (total < sizeof(part)) {
-            ssize_t n = read(fd, part + total, sizeof(part) - total);
-            if (n < 0) {
-                if (errno == EINTR) continue;
-                break;
-            }
-            if (n == 0) break;
-            total += (size_t)n;
-        }
-        close(fd);
-        if (total < header_size + slot_size) continue;
-        if (memcmp(part, "IMTL", 4) != 0) continue;
-
-        uint32_t declared_header = bootlog_le32(part + 8);
-        uint32_t seq = bootlog_le32(part + 12);
-        uint32_t declared_slot = bootlog_le32(part + 16);
-        uint32_t newest_off = bootlog_le32(part + 20);
-        if (declared_header != header_size || declared_slot != slot_size) continue;
-        if (newest_off < header_size || (size_t)newest_off + slot_size > total) continue;
-
-        size_t slots = (total - header_size) / slot_size;
-        if (slots == 0) continue;
-        if (seq != 0 && header_size + ((size_t)(seq - 1) % slots) * slot_size != (size_t)newest_off) continue;
-
-        const char *slot = (const char *)part + newest_off;
-        if (!memmem(slot, slot_size, "LOG_START-", 10)) continue;
-
-        size_t n = slot_size < cap - 1 ? slot_size : cap - 1;
-        memcpy(out, slot, n);
-        out[n] = '\0';
-        return 0;
-    }
-    return -1;
+    uint32_t seq = bootlog_le32(part + 12);
+    uint32_t offset = bootlog_le32(part + 20);
+    size_t slots = (total - XBL_HEADER) / XBL_SLOT;
+    if (!seq || offset != XBL_HEADER + ((seq - 1) % slots) * XBL_SLOT) goto done;
+    if (proc_log && strstr(proc_log, "LOG_START-") && !log_sequence_matches(proc_log, seq)) goto done;
+    memcpy(out, part + offset, XBL_SLOT);
+    out[XBL_SLOT] = '\0';
+    if (!log_sequence_matches(out, seq)) goto done;
+    rc = 0;
+done:
+    free(part);
+    return rc;
 }
 
+// Only status/diagnostics may consume ring data. Never supply a board identity
+// from historical records to the empty-CDT template or write paths.
+static const char *xbl_cdt_status(const char *log, const cdt_parsed_t *disk) {
+    const char *hit = strstr(log, "CDT Version:");
+    if (strstr(log, "CDT not found in any storage media")) return hit ? "conflict" : "not_found";
+    if (!hit) return "unknown";
+    unsigned v, p, major, minor, sub;
+    int end = 0;
+    if (sscanf(hit, "CDT Version:%3u,Platform ID:%3u,Major ID:%3u,Minor ID:%3u,Subtype:%3u%n",
+               &v, &p, &major, &minor, &sub, &end) != 5 ||
+        (hit[end] != '\r' && hit[end] != '\n') || strstr(hit + end, "CDT Version:")) return "conflict";
+    printf("XBL_CDT_VERSION=%u\n", v);
+    if (disk->state != DISK_SLT_ENABLED && disk->state != DISK_STOCK) return "unknown";
+    return v == disk->version && p == disk->platform_id && major == disk->major &&
+           minor == disk->minor && sub == disk->subtype ? "matched" : "conflict";
+}
+
+static char boot_buf[262144];
+
 static const char *detect_boot_cdt_state(platform_hint_t *hint) {
-    static char boot_buf[262144];
     memset(hint, 0, sizeof(*hint));
     int requires_template;
     uint8_t default_version = default_cdt_version(&requires_template);
@@ -876,8 +884,7 @@ static const char *detect_boot_cdt_state(platform_hint_t *hint) {
     int saw_cdt_not_found = 0;
     int saw_mtp = 0;
 
-    if (read_small_text("/proc/bootloader_log", boot_buf, sizeof(boot_buf)) == 0 ||
-        read_xbl_sc_bootlog(boot_buf, sizeof(boot_buf)) == 0) {
+    if (read_small_text("/proc/bootloader_log", boot_buf, sizeof(boot_buf)) == 0) {
         const char *ver_hit = strstr(boot_buf, "CDT Version:");
         if (ver_hit) {
             unsigned v = 0, p = 0, maj = 0, min = 0, sub = 0;
@@ -1442,6 +1449,14 @@ static int cmd_status_with_hint(const char *dev_path, const char *backup_path, c
         boot_state = detect_boot_cdt_state(&hint);
     }
     printf("BOOT_CDT=%s\n", boot_state);
+    char xbl[XBL_SLOT + 1];
+    const char *xbl_state = "unknown";
+    if (!override_hint && read_xbl_sc_bootlog(xbl, sizeof(xbl), boot_buf) == 0) {
+        cdt_parsed_t disk;
+        parse_cdt(buf, len, &disk);
+        xbl_state = xbl_cdt_status(xbl, &disk);
+    }
+    printf("XBL_CDT=%s\n", xbl_state);
     if (hint.state == PLATFORM_IDENTIFIED) {
         printf("BOOT_PLATFORM_INFO=%u,%u,%u,%u,%u,%u\n",
                hint.ver, hint.platform_id, hint.major, hint.minor, hint.subtype, hint.fusion);
@@ -1970,9 +1985,8 @@ int main(int argc, char **argv) {
         return cmd_selftest();
     }
     if (argc == 2 && strcmp(argv[1], "bootlog") == 0) {
-        static char boot_buf[262144];
-        if (read_small_text("/proc/bootloader_log", boot_buf, sizeof(boot_buf)) == 0 ||
-            read_xbl_sc_bootlog(boot_buf, sizeof(boot_buf)) == 0) {
+        if ((read_small_text("/proc/bootloader_log", boot_buf, sizeof(boot_buf)) == 0 && boot_buf[0]) ||
+            read_xbl_sc_bootlog(boot_buf, sizeof(boot_buf), NULL) == 0) {
             fputs(boot_buf, stdout);
             return 0;
         }

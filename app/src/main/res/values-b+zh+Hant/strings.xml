@@ -471,6 +471,7 @@
     <string name="rails_pill_active">已生效 · %1$d/%2$d 軌</string>
     <string name="rails_sheet_state_stock">原廠</string>
     <string name="rails_state_inferred">推定生效（依據 CPU 曲線）</string>
+    <string name="rails_state_loaded">CDT 已載入 · 生效待確認</string>
     <string name="rails_state_unconfirmed">無法確認是否生效</string>
     <string name="rails_sheet_state_pending">重啟後生效</string>
     <string name="rails_sheet_state_active">已生效</string>

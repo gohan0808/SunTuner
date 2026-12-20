@@ -35,7 +35,7 @@ class CprRailPlanTest {
 
         assertEquals(RailKey7State.PENDING_REBOOT, state("slt_enabled", "not_found"))
         assertEquals(RailKey7State.PENDING_REBOOT, state("slt_enabled", "applied", pending = true))
-        assertEquals(RailKey7State.ACTIVE, state("slt_enabled", "applied"))
+        assertEquals(RailKey7State.LOADED, state("slt_enabled", "applied"))
         assertEquals(RailKey7State.UNCONFIRMED, state("slt_enabled", "unknown"))
         assertEquals(RailKey7State.STOCK, state("stock", "not_found"))
     }
@@ -195,7 +195,7 @@ class CprRailPlanTest {
             bootId = "b1",
             state = if (disk == "slt_enabled") PlanState.CDT_WRITTEN else PlanState.STOCK_UNMODIFIED,
             cdtDisk = disk,
-            cdtKey7 = if (disk == "slt_enabled") "enabled" else "absent",
+            cdtKey7 = if (disk == "slt_enabled") "1" else "absent",
             hasCdtBackup = true,
             cdtPlatform = "",
             bootCdt = bootCdt,
@@ -215,20 +215,20 @@ class CprRailPlanTest {
         assertEquals(RailKey7State.PENDING_REBOOT, resolveRailKey7State(plan("slt_enabled", "not_found"), null))
         assertEquals(RailKey7State.PENDING_REBOOT, resolveRailKey7State(plan("slt_enabled", "applied", pending = true), null))
         assertEquals(RailKey7State.PENDING_REBOOT, resolveRailKey7State(plan("slt_enabled", "unknown", pending = true), null))
-        assertEquals(RailKey7State.ACTIVE, resolveRailKey7State(plan("slt_enabled", "applied"), null))
+        assertEquals(RailKey7State.LOADED, resolveRailKey7State(plan("slt_enabled", "applied"), null))
         assertEquals(RailKey7State.UNCONFIRMED, resolveRailKey7State(plan("slt_enabled", "unknown"), null))
 
         // Standalone partition fallback (SM8845)
         val pendingPartition = CdtPartition("b1", "slt_enabled", "enabled_match", standalone = true, pendingReboot = true)
         val activePartition = pendingPartition.copy(pendingReboot = false, bootCdt = "applied")
         assertEquals(RailKey7State.PENDING_REBOOT, resolveRailKey7State(null, pendingPartition))
-        assertEquals(RailKey7State.ACTIVE, resolveRailKey7State(null, activePartition))
+        assertEquals(RailKey7State.LOADED, resolveRailKey7State(null, activePartition))
         val applied = plan("slt_enabled", "applied")
         assertEquals(RailKey7State.UNCONFIRMED, resolveRailKey7State(null, pendingPartition.copy(pendingReboot = false)))
         assertEquals(RailKey7State.UNCONFIRMED, resolveRailKey7State(applied, activePartition.copy(bootId = "b2")))
         assertEquals(RailKey7State.UNCONFIRMED, resolveRailKey7State(applied, activePartition.copy(disk = "stock")))
         assertEquals(RailKey7State.UNCONFIRMED, resolveRailKey7State(applied, activePartition.copy(bootCdt = "not_found")))
-        assertEquals(RailKey7State.ACTIVE, resolveRailKey7State(applied, activePartition.copy(bootCdt = "unknown")))
+        assertEquals(RailKey7State.LOADED, resolveRailKey7State(applied, activePartition.copy(bootCdt = "unknown")))
         assertEquals(RailKey7State.STOCK, resolveRailKey7State(plan("empty", "unknown"), null))
     }
 
@@ -240,7 +240,7 @@ class CprRailPlanTest {
         }
         val partition = CdtPartition("b2", "slt_enabled", "enabled_match")
         val plan = DevicePlan(
-            "b2", PlanState.CDT_WRITTEN, "slt_enabled", "1", true, "v5", "unknown", "", "unknown",
+            "b2", PlanState.CDT_WRITTEN, "slt_enabled", "1", true, "5,8,1,0,0,0", "unknown", "5,8,1,0,0,0", "unknown",
             BaselineSource.PERSISTED, setOf(0, 6), levels(800, 900), levels(780, 900),
             baselinePreviousBoot = true,
         )
@@ -250,6 +250,22 @@ class CprRailPlanTest {
         assertFalse(RailKey7State.UNCONFIRMED.showComparison)
         assertEquals(RailKey7State.ACTIVE, state(plan.copy(bootCdt = "applied")))
         assertEquals(RailKey7State.PENDING_REBOOT, state(plan.copy(cdtPendingReboot = true)))
+        val conflicting = plan.copy(bootCdt = "applied", bootPlatformInfo = "6,8,1,0,0,0")
+        assertEquals(RailKey7State.UNCONFIRMED, state(conflicting))
+        val matched = plan.copy(xblCdt = "matched")
+        assertEquals(RailKey7State.ACTIVE, state(matched))
+        assertEquals(RailKey7State.LOADED, state(matched.copy(current = levels(800, 900))))
+        assertEquals(RailKey7State.LOADED, state(matched.copy(baseline = null)))
+        assertFalse(RailKey7State.LOADED.showComparison)
+        assertEquals(RailKey7State.UNCONFIRMED, state(matched.copy(bootCdt = "not_found")))
+        assertEquals(RailKey7State.UNCONFIRMED, state(matched.copy(cdtKey7 = "0")))
+        assertEquals(RailKey7State.PENDING_REBOOT, state(matched.copy(cdtPendingReboot = true)))
+        val trace = "BOOT b2\nCDT_DISK=slt_enabled\nCDT_BACKUP_STATUS=enabled_match\nXBL_CDT=matched"
+        val fromPartition = CdtCommandTrace(trace, 0, null).parsePartition()
+        assertEquals(RailKey7State.ACTIVE, resolveRailKey7State(plan, fromPartition))
+        assertEquals(RailKey7State.LOADED, resolveRailKey7State(null, fromPartition))
+        assertEquals(RailKey7State.UNCONFIRMED, state(plan.copy(xblCdt = "not_found")))
+        assertEquals(RailKey7State.UNCONFIRMED, state(plan.copy(xblCdt = "conflict", bootCdt = "applied")))
         for (invalid in listOf(
             plan.copy(baselinePreviousBoot = false),
             plan.copy(baselineSource = BaselineSource.CURRENT_STOCK),
