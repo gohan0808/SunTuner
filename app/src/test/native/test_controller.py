@@ -102,21 +102,17 @@ if [ "$action" = test_module ]; then kernel_module_asset "$1"; exit; fi
         stub = """
 if [ "$action" = test_smem ]; then
     work=$root/session
-    soc_raw=$SOC
-    getprop() {
-        case "$1" in
-            ro.product.model) echo PJZ110 ;;
-            ro.product.device) echo OP5D0DL1 ;;
-        esac
-    }
     insmod() {
-        echo called >> "$root/loads"
+        echo "$asset" >> "$root/loads"
         [ "$INSERT" != fail ] || return 1
         mkdir -p "$params"
         echo "${2#*=}" > "$params/owner"
-        echo 16384 > "$params/item_size"
-        echo 16384 > "$params/captured_size"
-        echo 0 > "$params/truncated"
+        echo "$SIZE" > "$params/item_size"
+        if [ "$INSERT" = short ]; then
+            printf '%02048d' 0 > "$params/part0"
+            printf '%012d' 0 > "$params/part1"
+            return 0
+        fi
         [ "$INSERT" = complete ] || return 0
         for n in $(seq 0 15); do printf '%02048d' 0 > "$params/part$n"; done
     }
@@ -125,19 +121,44 @@ if [ "$action" = test_smem ]; then
 fi
 """
         self.script.write_text(self.script.read_text().replace(hook, stub + hook))
-        (self.root / "modules/sm8750/smem473-ro.ko").touch()
         mod = self.root / "sys/sm8750_smem473_ro"
-        release = "6.6.118-android15-8-g9bc34d5b0c79-abogki537459655-4k"
+        release = "6.6.118-android15-8-other-vendor"
 
-        def read(insert="complete", remove="yes", kernel=release):
-            return self.invoke("test_smem", SOC="SM8750", INSERT=insert, REMOVE=remove, RELEASE=kernel)
+        def read(insert="complete", remove="yes", kernel=release, soc="SM8750", pages="4096", size="16384"):
+            return self.invoke("test_smem", SOC=soc, INSERT=insert, REMOVE=remove,
+                               RELEASE=kernel, PAGES=pages, SIZE=size)
 
-        self.assertEqual(read(kernel=release + "-other").stdout, "")
+        self.assertEqual(read().stdout, "")  # Missing asset
+        for folder in ("sm8750", "sm8850/android16-5-4k", "sm8850/android16-6-4k", "sm89xx/android17-5-4k"):
+            (self.root / "modules" / folder / "smem473-ro.ko").touch()
+        self.assertEqual(read(kernel="6.6.1-android16-8").stdout, "")
+        self.assertEqual(read(soc="SM9999").stdout, "")
+        self.assertEqual(read(pages="16384").stdout, "")
         mod.mkdir(parents=True)
         self.assertEqual(read().stdout, "")
         self.assertTrue(mod.exists())
         mod.rmdir()
         self.assertFalse((self.root / "loads").exists())
+        for soc, kernel, folder in [
+            ("SM8750", release, "sm8750"),
+            ("sm8750p", "6.6.162-android15-9", "sm8750"),
+            ("SM8845", "6.6.139-android15-8-custom", "sm8750"),
+            ("SM8850", "6.12.23-android16-5-test", "sm8850/android16-5-4k"),
+            ("SM8850P", "6.12.69-android16-6-test", "sm8850/android16-6-4k"),
+            ("SM8750", "6.12.80-android16-7-test", "sm8850/android16-6-4k"),
+            *[(soc, "6.18.21-android17-5-test", "sm89xx/android17-5-4k")
+              for soc in ("SM8950", "SM8950P", "SM8975", "SM8975P")],
+        ]:
+            with self.subTest(soc=soc, kernel=kernel):
+                result = read("short", kernel=kernel, soc=soc, size="1030")
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(result.stdout, f"SMEM473 {BOOT} " + "0" * 2060 + "\n")
+                asset = self.root / "modules" / folder / "smem473-ro.ko"
+                self.assertEqual((self.root / "loads").read_text().splitlines()[-1], str(asset))
+                self.assertFalse(mod.exists())
+        for size in ("5", "16385", "garbage"):
+            self.assertEqual(read(size=size).stdout, "")
+            self.assertFalse(mod.exists())
         for insert in ("fail", "partial", "complete"):
             result = read(insert)
             self.assertEqual(result.returncode, 0, result.stderr)

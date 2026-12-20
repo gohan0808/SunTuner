@@ -9,22 +9,21 @@ internal enum class BootEvidence { NONE, STOCK, KEY7, CONFLICT }
 internal data class VoltagePlan(val overview: CprRailOverview?, val state: RailKey7State)
 
 internal object VoltagePlanService {
-    private const val SNAPSHOT_BYTES = 16 * 1024
-    private const val RECORD_COUNT = 15
+    private const val MAX_SNAPSHOT_BYTES = 16 * 1024
+    private const val HEADER_BYTES = 6
     private const val RECORD_HEADER_BYTES = 30
     private const val MODE_HEADER_BYTES = 16
     private const val ROW_BYTES = 32
 
     private val evidenceRails = setOf(0x104, 0x107) // EBI, MXC
-    private val directModes = mapOf(0x101 to 10, 0x100 to 9, 0x107 to 9, 0x104 to 5, 0x401 to 7, 0x400 to 4)
 
     fun parseReport(raw: String): CprRailOverview {
         val model = parseCprRailOverview(raw.substringBefore("\nSMEM473 "))
-        if (model.socModel != "SM8750") return model
+        if (!PlatformProfile.forSocModel(model.socModel).supportsCprRails) return model
         val line = raw.lineSequence().singleOrNull { it.startsWith("SMEM473 ") } ?: return model
         val (_, boot, hex) = line.split(' ', limit = 3).takeIf { it.size == 3 } ?: return model
-        if (boot.isBlank() || hex.length != SNAPSHOT_BYTES * 2) return model
-        val bytes = ByteArray(SNAPSHOT_BYTES)
+        if (boot.isBlank() || hex.length % 2 != 0 || hex.length / 2 !in HEADER_BYTES..MAX_SNAPSHOT_BYTES) return model
+        val bytes = ByteArray(hex.length / 2)
         for (i in bytes.indices) {
             val hi = hex[i * 2].digitToIntOrNull(16) ?: return model
             val lo = hex[i * 2 + 1].digitToIntOrNull(16) ?: return model
@@ -40,23 +39,24 @@ internal object VoltagePlanService {
     // records (including duplicate NSP records) are deliberately skipped.
     private fun decode(b: ByteBuffer, model: CprRailOverview): Map<Int, List<BootVoltage>>? {
         val used = b.u16(2)
-        if (b.get(0).toInt() != 2 || b.get(1).toInt() != RECORD_COUNT ||
+        val count = b.get(1).toInt() and 0xff
+        if (b.get(0).toInt() != 2 || count == 0 ||
             b.u16(4) != b.capacity() || used > b.capacity()
         ) return null
         val result = mutableMapOf<Int, List<BootVoltage>>()
         val seen = mutableSetOf<Int>()
-        var start = 6
-        repeat(RECORD_COUNT) {
+        val byId = model.rails.associateBy { it.id }
+        var start = HEADER_BYTES
+        repeat(count) {
             if (start + RECORD_HEADER_BYTES > used) return null
             val end = start + b.u16(start)
             if (end !in start + RECORD_HEADER_BYTES..used) return null
             val id = b.getInt(start + 2)
-            if (id in directModes) {
-                if (!seen.add(id)) return null
-                val rail = model.rails.singleOrNull { it.id == id }
-                if (rail != null && rail.levels.size == directModes[id]) {
-                    readLevels(b, start, end, rail)?.let { result[id] = it }
-                }
+            val rail = byId[id]
+            if (rail != null) {
+                // An ambiguous ID invalidates only this rail, including any earlier row.
+                if (!seen.add(id)) result.remove(id)
+                else readLevels(b, start, end, rail)?.let { result[id] = it }
             }
             start = end
         }
@@ -64,7 +64,7 @@ internal object VoltagePlanService {
     }
 
     private fun readLevels(b: ByteBuffer, start: Int, end: Int, rail: CprRailTable): List<BootVoltage>? {
-        if (b.get(start + 24).toInt() != 0 || b.get(start + 29).toInt() != rail.levels.size ||
+        if (b.get(start + 24).toInt() != 0 || (b.get(start + 29).toInt() and 0xff) != rail.levels.size ||
             (rail.stepUv != 4000 && rail.stepUv != 8000)
         ) return null
         var pos = start + RECORD_HEADER_BYTES

@@ -35,8 +35,58 @@ class VoltagePlanServiceTest {
             b.position(b.position() + 24)
         }
         b.change()
+        return parseSnapshot(model, b)
+    }
+
+    private fun parseSnapshot(firmware: String, b: ByteBuffer): CprRailOverview {
         val hex = b.array().joinToString("") { (it.toInt() and 255).toString(16).padStart(2, '0') }
-        return VoltagePlanService.parseReport(model + "SMEM473 boot $hex")
+        return VoltagePlanService.parseReport(firmware + "SMEM473 boot $hex")
+    }
+
+    @Test
+    fun supportedPlatformsUseLocalRailIdsAndCornerCounts() {
+        val firmware = buildString {
+            appendLine("CPR_OK version=2 engine=v300 cpr_rev=2")
+            for (id in listOf("0x112", "0x107")) {
+                appendLine("RAIL id=$id name=TEST func=1 aging=0 step_uv=4000 modes=2")
+                for (index in 0..1) {
+                    appendLine("MODE id=$id idx=$index corner=${26 + index} stock_hi=700 stock_lo=700 key7_hi=676 key7_lo=676")
+                }
+            }
+        }
+        val b = ByteBuffer.allocate(512).order(ByteOrder.LITTLE_ENDIAN)
+        b.put(2).put(2).putShort(258).putShort(512)
+        for (id in listOf(0x112, 0x107)) {
+            val start = b.position()
+            b.putShort(126).putInt(id)
+            b.position(start + 29)
+            b.put(2)
+            repeat(2) {
+                b.putInt(26 + it).putInt(0).putShort(0).putShort(0).putShort(1).putShort(0)
+                b.putInt(0)
+                repeat(4) { b.putInt(676000) }
+                repeat(3) { b.putInt(0) }
+            }
+        }
+        fun read(soc: String = "SM8975") = parseSnapshot("SOC_MODEL $soc\n$firmware", b)
+        val platforms = listOf("SM8750", "sm8750p", "SM8845", "SM8850", "SM8850P", "SM8950", "SM8950P", "SM8975", "SM8975P")
+        for (soc in platforms) {
+            val actual = VoltagePlanService.resolve(read(soc), null, enabled, false)
+            assertEquals(soc, RailKey7State.ACTIVE, actual.state)
+            assertTrue(soc, actual.overview!!.rails.all { it.fromSmem })
+        }
+        assertEquals(null, read("SM9999").snapshot)
+
+        // A bad corner, a configuration record or a duplicate invalidates only its rail.
+        b.putInt(36, 99)
+        assertEquals(setOf(0x107), read().snapshot!!.rails.keys)
+        b.putInt(36, 26).put(30, 1)
+        assertEquals(setOf(0x107), read().snapshot!!.rails.keys)
+        b.put(30, 0).put(1, 3).putShort(2, 384)
+        b.put(b.array(), 6, 126)
+        assertEquals(setOf(0x107), read().snapshot!!.rails.keys)
+        b.putShort(2, 385)
+        assertEquals(null, read().snapshot)
     }
 
     @Test

@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-2.0-only
-ifeq ($(SUN_TUNER_PLATFORM),sm8750-smem)
+ifneq ($(filter smem473 sm8750-smem,$(SUN_TUNER_PLATFORM)),)
 obj-m := sm8750_smem473_ro.o
 else ifeq ($(SUN_TUNER_PLATFORM),sm89xx)
 obj-m := sm8750_stress_qos.o qcom-scmi-ro.o

@@ -359,6 +359,15 @@ module_trial() {
     fi
 }
 
+android16_module_directory() {
+    local generation
+    generation=$(sm8850_generation) || return 1
+    case "$generation" in
+        [0-5]) echo sm8850/android16-5-4k ;;
+        *) echo sm8850/android16-6-4k ;;
+    esac
+}
+
 kernel_module_asset() {
     local name=$1 directory=sm8750 pages
     if is_sm89xx; then
@@ -369,12 +378,7 @@ kernel_module_asset() {
     elif is_sm8850; then
         pages=$(kernel_page_size) || return 1
         [ "$pages" = 4096 ] || return 1
-        local generation
-        generation=$(sm8850_generation) || return 1
-        case "$generation" in
-            [0-5]) directory=sm8850/android16-5-4k ;;
-            *) directory=sm8850/android16-6-4k ;;
-        esac
+        directory=$(android16_module_directory) || return 1
     elif is_sm8845; then
         [ "$name" = qcom-scmi-ro ] || return 1
         # The SCMI structs and all module CRCs match this Android 15 GKI.
@@ -1356,16 +1360,31 @@ if [ "$action" = diagnostics ]; then
     exit 0
 fi
 
+# SMEM is independent of the SCMI/QoS device gates. Select by kernel ABI
+# and let normal module version checks decide whether the reader can load.
+smem473_asset() {
+    local directory
+    supported_soc && [ "$(kernel_page_size)" = 4096 ] || return 1
+    case "$(uname -r)" in
+        6.6.*-android15-*)
+            gki_generation 6.6 android15 >/dev/null || return 1
+            directory=sm8750 ;;
+        6.12.*-android16-*)
+            directory=$(android16_module_directory) || return 1 ;;
+        6.18.*-android17-*)
+            sm89xx_module_kind >/dev/null || return 1
+            directory=sm89xx/android17-5-4k ;;
+        *) return 1 ;;
+    esac
+    printf '%s/modules/%s/smem473-ro.ko\n' "$bundle" "$directory"
+}
+
 # Optional boot plan. Keep the module lifetime and cleanup separate from CPR.
 read_smem473() (
-    [ "$soc_raw" = SM8750 ] && [ "$(getprop ro.product.model)" = PJZ110 ] &&
-        [ "$(getprop ro.product.device)" = OP5D0DL1 ] &&
-        [ "$(uname -r)" = 6.6.118-android15-8-g9bc34d5b0c79-abogki537459655-4k ] &&
-        [ "$(kernel_page_size)" = 4096 ] || exit 0
+    asset=$(smem473_asset) || exit 0
+    [ -r "$asset" ] || exit 0
     mod=sm8750_smem473_ro
     params="$modules/$mod/parameters"
-    asset="$bundle/modules/sm8750/smem473-ro.ko"
-    [ -r "$asset" ] || exit 0
     exec 8>"$root/memory-capture.lock"
     flock -n 8 8>&8 || exit 0
     [ ! -d "$modules/$mod" ] || exit 0
@@ -1384,15 +1403,22 @@ read_smem473() (
     trap cleanup_smem473 EXIT
     trap 'exit 143' HUP INT TERM
     [ "$interrupted" = 0 ] || exit 143
-    [ "$(cat "$params/owner")" = "$owner" ] &&
-        [ "$(cat "$params/item_size")" = 16384 ] &&
-        [ "$(cat "$params/captured_size")" = 16384 ] &&
-        [ "$(cat "$params/truncated")" = 0 ] || exit 0
+    [ "$(cat "$params/owner")" = "$owner" ] || exit 1
+    size=$(cat "$params/item_size") || exit 0
+    case "$size" in ''|*[!0-9]*|0*) exit 0 ;; esac
+    [ "$size" -ge 6 ] && [ "$size" -le 16384 ] || exit 0
     hex=
-    for i in 0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15; do
+    remaining=$((size * 2))
+    i=0
+    while [ "$remaining" -gt 0 ]; do
+        expected=$remaining
+        [ "$expected" -le 2048 ] || expected=2048
         part=$(cat "$params/part$i") || exit 0
-        [ "${#part}" = 2048 ] || exit 0
+        [ "${#part}" = "$expected" ] || exit 0
+        case "$part" in *[!0-9a-f]*) exit 0 ;; esac
         hex=$hex$part
+        remaining=$((remaining - expected))
+        i=$((i + 1))
     done
     cleanup_smem473
     [ "$id" = "$(cat "$boot_file")" ] || exit 0

@@ -88,11 +88,38 @@ unique model that reproduces every original SCMI power value. If no
 unique model matches, it shows frequency and estimated power. A stored
 baseline must also pass using the current model.
 
-### SMEM 473 只读快照
+### Read-only SMEM item 473
 
-仅对一加 13 PJZ110 / OP5D0DL1 的 6.6.118-android15-8-g9bc34d5b0c79-abogki537459655-4k（4 KiB）启用。
-以匹配的内核构建树编译时传入 `SUN_TUNER_PLATFORM=sm8750-smem` 和
-`KBUILD_EXTRA_SYMBOLS=/absolute/path/to/smem-device.symvers`，后者应来自对应厂商驱动，
-`qcom_smem_get` CRC 为 `0x5899664c`。将 `sm8750_smem473_ro.ko` 去除调试信息后放到
-`prebuilt/sm8750/smem473-ro.ko`。模块只读取固定条目，最多 16 KiB，读取结束即卸载。
-只解析与固件模型档位对应的六轨直接记录，其他配置记录继续用固件和熔丝计算。
+All supported SoCs can probe the boot plan on 4 KiB ARM64 kernels. The
+controller selects the reader by kernel line, independently of CPU SCMI,
+QoS and CDT eligibility. The directory names identify existing ABI groups.
+Normal kernel signature and symbol version checks still apply.
+
+| Kernel | Module directory | Source revision | module_layout CRC | qcom_smem_get CRC |
+| --- | --- | --- | --- | --- |
+| Android 15, 6.6 | sm8750 | e1b346b6b4f4 | 0x4e276f37 | 0x5899664c |
+| Android 16, 6.12, generations up to 5 | sm8850/android16-5-4k | b2a876903b49 | 0xe976b219 | 0x869bde71 |
+| Android 16, 6.12, generations from 6 | sm8850/android16-6-4k | 242e1a07f878 | 0x797f2b3e | 0x869bde71 |
+| Android 17, 6.18 | sm89xx/android17-5-4k | b618330f8cb6 | 0x60801db3 | 0xeeffa750 |
+
+To rebuild, use the matching GKI configuration and symbol versions. The
+6.6 build uses the PJZ110 vendor export. For 6.12 and 6.18, use the GKI
+exports from the revision's `gki/aarch64/abi.stg` and build
+`drivers/soc/qcom/smem.o` with `CONFIG_QCOM_SMEM=m` in the same tree.
+Supply the matching `qcom_smem_get` export via `KBUILD_EXTRA_SYMBOLS`
+if it is absent from the kernel's Module.symvers. Use the CRC generated
+by that build in `drivers/soc/qcom/.smem.o.cmd`.
+
+```sh
+make -C "$KDIR" M="$PWD/kernel/src" ARCH=arm64 LLVM=1 \
+  SUN_TUNER_PLATFORM=smem473 KBUILD_EXTRA_SYMBOLS="$SMEM_SYMVERS" modules
+llvm-strip --strip-debug kernel/src/sm8750_smem473_ro.ko \
+  -o "kernel/prebuilt/$MODULE_DIR/smem473-ro.ko"
+```
+
+The module takes a single snapshot of item 473 (up to 16 KiB). The
+controller reads root-only parameters and unloads only its own instance.
+The app accepts version 2 direct rows matching the local firmware's rail
+ID, mode count, corners and voltage grid. Unsupported or ambiguous rails
+keep the firmware model. Only non-aging EBI and MXC levels that distinguish
+the two plans contribute direct evidence of Key 7 activation.
