@@ -473,8 +473,6 @@
     <string name="rails_sheet_state_active">Активно</string>
     <string name="rails_sheet_meta_with_state">%1$s · %2$d ур. · %3$s · %4$s</string>
     <string name="rails_no_change_short">0 mV</string>
-    <string name="rails_smem">План загрузки SMEM</string>
-    <string name="rails_smem_footer">SMEM обозначает план напряжений при загрузке, а не текущие измерения. Остальные значения рассчитаны по прошивке и предохранителям.</string>
     <string name="rails_info_footer_stock">Показаны стоковые планы напряжений шин по фьюзам чипа и прошивке активного слота. Сравнение появится после включения андервольта и перезагрузки.</string>
     <string name="rails_info_footer">Сравнение шин питания рассчитывается напрямую по фьюзам чипа и прошивке активного слота без предварительного сохранения базы.</string>
     <string name="rail_ebi_short">Контроллер памяти DDR и PHY</string>

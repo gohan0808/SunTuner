@@ -39,17 +39,13 @@ private fun DevicePlan.hasLowerCpuCurve(): Boolean {
 internal fun resolveRailKey7State(
     plan: DevicePlan?,
     partition: CdtPartition?,
-    proof: BootEvidence = BootEvidence.NONE,
 ): RailKey7State {
     if (plan != null && partition != null &&
         (plan.bootId != partition.bootId || plan.cdtDisk != partition.disk)
     ) return RailKey7State.UNCONFIRMED
     if (plan?.cdtPendingReboot == true || partition?.pendingReboot == true) return RailKey7State.PENDING_REBOOT
     when (partition?.disk ?: plan?.cdtDisk) {
-        "stock", "empty" -> return when (proof) {
-            BootEvidence.KEY7, BootEvidence.CONFLICT -> RailKey7State.UNCONFIRMED
-            else -> RailKey7State.STOCK
-        }
+        "stock", "empty" -> return RailKey7State.STOCK
         "slt_enabled" -> Unit
         else -> return RailKey7State.UNCONFIRMED
     }
@@ -66,11 +62,9 @@ internal fun resolveRailKey7State(
     val missing = "not_found" in proc || "not_found" in xbl
     val lower = plan?.hasLowerCpuCurve() == true
     return when {
-        "conflict" in xbl || (missing && (loaded || lower || proof == BootEvidence.KEY7)) -> RailKey7State.UNCONFIRMED
+        "conflict" in xbl || (missing && (loaded || lower)) -> RailKey7State.UNCONFIRMED
         missing -> RailKey7State.PENDING_REBOOT
         plan != null && plan.cdtKey7 != "1" -> RailKey7State.UNCONFIRMED
-        proof == BootEvidence.CONFLICT || proof == BootEvidence.STOCK -> RailKey7State.UNCONFIRMED
-        proof == BootEvidence.KEY7 -> RailKey7State.ACTIVE
         loaded && lower -> RailKey7State.ACTIVE
         loaded -> RailKey7State.LOADED
         lower -> RailKey7State.INFERRED
@@ -99,7 +93,6 @@ internal data class CprRailTable(
     val hasAgingSensor: Boolean,
     val stepUv: Int,
     val levels: List<CprCornerLevel>,
-    val fromSmem: Boolean = false,
 ) {
     val isClosedLoop: Boolean get() = funcId == 2 || funcId == 4
     val affectedLevels: Int get() = levels.count { it.deltaHiMv != 0 }
@@ -131,7 +124,6 @@ internal data class CprRailOverview(
     val cprBinEntries: Int,
     val elapsedUs: Long,
     val rails: List<CprRailTable>,
-    val snapshot: BootRailSnapshot? = null,
 ) {
     val elapsedMs: Double get() = elapsedUs / 1000.0
     val affectedRailCount: Int get() = rails.count { it.affectedLevels > 0 }

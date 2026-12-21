@@ -87,39 +87,3 @@ The app reverses both supported models on the 4 mV grid and uses the
 unique model that reproduces every original SCMI power value. If no
 unique model matches, it shows frequency and estimated power. A stored
 baseline must also pass using the current model.
-
-### Read-only SMEM item 473
-
-All supported SoCs can probe the boot plan on 4 KiB ARM64 kernels. The
-controller selects the reader by kernel line, independently of CPU SCMI,
-QoS and CDT eligibility. The directory names identify existing ABI groups.
-Normal kernel signature and symbol version checks still apply.
-
-| Kernel | Module directory | Source revision | module_layout CRC | qcom_smem_get CRC |
-| --- | --- | --- | --- | --- |
-| Android 15, 6.6 | sm8750 | e1b346b6b4f4 | 0x4e276f37 | 0x5899664c |
-| Android 16, 6.12, generations up to 5 | sm8850/android16-5-4k | b2a876903b49 | 0xe976b219 | 0x869bde71 |
-| Android 16, 6.12, generations from 6 | sm8850/android16-6-4k | 242e1a07f878 | 0x797f2b3e | 0x869bde71 |
-| Android 17, 6.18 | sm89xx/android17-5-4k | b618330f8cb6 | 0x60801db3 | 0xeeffa750 |
-
-To rebuild, use the matching GKI configuration and symbol versions. The
-6.6 build uses the PJZ110 vendor export. For 6.12 and 6.18, use the GKI
-exports from the revision's `gki/aarch64/abi.stg` and build
-`drivers/soc/qcom/smem.o` with `CONFIG_QCOM_SMEM=m` in the same tree.
-Supply the matching `qcom_smem_get` export via `KBUILD_EXTRA_SYMBOLS`
-if it is absent from the kernel's Module.symvers. Use the CRC generated
-by that build in `drivers/soc/qcom/.smem.o.cmd`.
-
-```sh
-make -C "$KDIR" M="$PWD/kernel/src" ARCH=arm64 LLVM=1 \
-  SUN_TUNER_PLATFORM=smem473 KBUILD_EXTRA_SYMBOLS="$SMEM_SYMVERS" modules
-llvm-strip --strip-debug kernel/src/sm8750_smem473_ro.ko \
-  -o "kernel/prebuilt/$MODULE_DIR/smem473-ro.ko"
-```
-
-The module takes a single snapshot of item 473 (up to 16 KiB). The
-controller reads root-only parameters and unloads only its own instance.
-The app accepts version 2 direct rows matching the local firmware's rail
-ID, mode count, corners and voltage grid. Unsupported or ambiguous rails
-keep the firmware model. Only non-aging EBI and MXC levels that distinguish
-the two plans contribute direct evidence of Key 7 activation.

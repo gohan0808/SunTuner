@@ -122,7 +122,7 @@ internal class RootBackend(private val context: Context) {
 
     suspend fun read(): DevicePlan = readReport("read") { parsePlan(it, context) }
 
-    suspend fun readCprRails(): CprRailOverview = readReport("cpr_rails", VoltagePlanService::parseReport)
+    suspend fun readCprRails(): CprRailOverview = readReport("cpr_rails", ::parseCprRailOverview)
 
     suspend fun readBenchmarkDevice(): BenchmarkDevice =
         readReport("read_frequencies") { parseBenchmarkDevice(it, context) }

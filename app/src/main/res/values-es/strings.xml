@@ -473,8 +473,6 @@
     <string name="rails_sheet_state_active">Activo</string>
     <string name="rails_sheet_meta_with_state">%1$s · %2$d niveles · %3$s · %4$s</string>
     <string name="rails_no_change_short">0 mV</string>
-    <string name="rails_smem">Plan de arranque SMEM</string>
-    <string name="rails_smem_footer">SMEM indica el plan de arranque, no el voltaje en tiempo real. Los demás valores se calculan a partir del firmware y los fusibles.</string>
     <string name="rails_info_footer_stock">Muestra los planes de voltaje de fábrica calculados directamente desde los fusibles y el firmware activo. La comparativa aparecerá tras activar el undervolt y reiniciar.</string>
     <string name="rails_info_footer">La comparativa de rieles se calcula directamente desde los fusibles de solo lectura y el firmware activo, sin guardar una línea base previa.</string>
     <string name="rail_ebi_short">Controlador de memoria DDR y PHY</string>

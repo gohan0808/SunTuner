@@ -23,6 +23,16 @@ class ReleaseTests(unittest.TestCase):
             for name, source in expected.items():
                 self.assertTrue(apk.read(name) == source.read_bytes(), name)
 
+    def test_no_smem_reader_or_loader_in_release(self):
+        with ZipFile(APK) as apk:
+            for name in apk.namelist():
+                if not name.startswith("assets/backend/") or name.endswith("/"):
+                    continue
+                self.assertNotIn("smem473", name.lower())
+                payload = apk.read(name)
+                self.assertFalse(b"smem473" in payload.lower(), name)
+                self.assertFalse(b"qcom_smem_get" in payload, name)
+
     def test_packaged_backend(self):
         with ZipFile(APK) as apk:
             for name in ("controller.sh", "crash_logs.sh"):

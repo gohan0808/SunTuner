@@ -14,8 +14,8 @@ android {
         applicationId = "io.washy.sm8750.tuner"
         minSdk = 30
         targetSdk = 36
-        versionCode = providers.gradleProperty("releaseVersionCode").orElse("27").get().toInt()
-        versionName = providers.gradleProperty("releaseVersionName").orElse("0.6.4beta").get()
+        versionCode = providers.gradleProperty("releaseVersionCode").orElse("28").get().toInt()
+        versionName = providers.gradleProperty("releaseVersionName").orElse("0.6.5").get()
     }
 
     buildTypes {
@@ -63,18 +63,14 @@ val generatedAssets = layout.buildDirectory.dir("generated/tuner-assets")
 val kernelPrebuilts = rootProject.file("kernel/prebuilt")
 val backendModules = listOf(
     "sm8750/acd-observer.ko",
-    "sm8750/smem473-ro.ko",
     "sm8750/pvc-corr-ro.ko",
     "sm8750/qcom-scmi-ro.ko",
     "sm8750/stress-qos.ko",
     "sm8850/android16-5-4k/qcom-scmi-ro.ko",
-    "sm8850/android16-5-4k/smem473-ro.ko",
     "sm8850/android16-5-4k/stress-qos.ko",
     "sm8850/android16-6-4k/qcom-scmi-ro.ko",
-    "sm8850/android16-6-4k/smem473-ro.ko",
     "sm8850/android16-6-4k/stress-qos.ko",
     "sm89xx/android17-5-4k/qcom-scmi-ro.ko",
-    "sm89xx/android17-5-4k/smem473-ro.ko",
     "sm89xx/android17-5-4k/stress-qos.ko",
 )
 val generateBackend by tasks.registering(Sync::class) {

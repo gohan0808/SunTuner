@@ -141,11 +141,7 @@ internal fun LazyListScope.systemRailSections(
     }
 
     item(key = "rails_footer") {
-        val footer = when {
-            overview.rails.any { it.fromSmem } -> R.string.rails_smem_footer
-            showComparison -> R.string.rails_info_footer
-            else -> R.string.rails_info_footer_stock
-        }
+        val footer = if (showComparison) R.string.rails_info_footer else R.string.rails_info_footer_stock
         Text(
             text = stringResource(footer),
             modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp),
@@ -217,7 +213,7 @@ private fun RailListRow(
                     overflow = TextOverflow.Ellipsis,
                 )
                 Text(
-                    text = stringResource(if (rail.fromSmem) R.string.rails_smem else desc.shortMeaningRes),
+                    text = stringResource(desc.shortMeaningRes),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,

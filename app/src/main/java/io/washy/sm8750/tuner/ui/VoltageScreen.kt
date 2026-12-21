@@ -51,8 +51,9 @@ import io.washy.sm8750.tuner.Level
 import io.washy.sm8750.tuner.Operation
 import io.washy.sm8750.tuner.PlanState
 import io.washy.sm8750.tuner.R
+import io.washy.sm8750.tuner.RailKey7State
 import io.washy.sm8750.tuner.ScreenState
-import io.washy.sm8750.tuner.VoltagePlanService
+import io.washy.sm8750.tuner.resolveRailKey7State
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -89,9 +90,7 @@ internal fun VoltageScreen(
     var sheetDomain by rememberSaveable { mutableStateOf<Int?>(null) }
     var selectedRailId by rememberSaveable { mutableStateOf<Int?>(null) }
 
-    val (overview, key7State) = remember(cprRails.overview, device, partition, state.cdtUncertain) {
-        VoltagePlanService.resolve(cprRails.overview, device, partition, state.cdtUncertain)
-    }
+    val key7State = if (state.cdtUncertain) RailKey7State.UNCONFIRMED else resolveRailKey7State(device, partition)
 
     if (confirmEnable) {
         AlertDialog(
@@ -302,7 +301,7 @@ internal fun VoltageScreen(
             }
 
             systemRailSections(
-                cprRails = cprRails.copy(overview = overview),
+                cprRails = cprRails,
                 key7State = key7State,
                 showErrors = showSystemRailErrors,
                 onSelectRail = { selectedRailId = it },
@@ -329,7 +328,7 @@ internal fun VoltageScreen(
         }
     }
 
-    val selectedRail = overview?.rails?.firstOrNull { it.id == selectedRailId }
+    val selectedRail = cprRails.overview?.rails?.firstOrNull { it.id == selectedRailId }
     if (selectedRail != null) {
         ModalBottomSheet(
             onDismissRequest = { selectedRailId = null },

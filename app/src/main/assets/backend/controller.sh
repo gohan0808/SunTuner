@@ -359,15 +359,6 @@ module_trial() {
     fi
 }
 
-android16_module_directory() {
-    local generation
-    generation=$(sm8850_generation) || return 1
-    case "$generation" in
-        [0-5]) echo sm8850/android16-5-4k ;;
-        *) echo sm8850/android16-6-4k ;;
-    esac
-}
-
 kernel_module_asset() {
     local name=$1 directory=sm8750 pages
     if is_sm89xx; then
@@ -378,7 +369,12 @@ kernel_module_asset() {
     elif is_sm8850; then
         pages=$(kernel_page_size) || return 1
         [ "$pages" = 4096 ] || return 1
-        directory=$(android16_module_directory) || return 1
+        local generation
+        generation=$(sm8850_generation) || return 1
+        case "$generation" in
+            [0-5]) directory=sm8850/android16-5-4k ;;
+            *) directory=sm8850/android16-6-4k ;;
+        esac
     elif is_sm8845; then
         [ "$name" = qcom-scmi-ro ] || return 1
         # The SCMI structs and all module CRCs match this Android 15 GKI.
@@ -1360,71 +1356,6 @@ if [ "$action" = diagnostics ]; then
     exit 0
 fi
 
-# SMEM is independent of the SCMI/QoS device gates. Select by kernel ABI
-# and let normal module version checks decide whether the reader can load.
-smem473_asset() {
-    local directory
-    supported_soc && [ "$(kernel_page_size)" = 4096 ] || return 1
-    case "$(uname -r)" in
-        6.6.*-android15-*)
-            gki_generation 6.6 android15 >/dev/null || return 1
-            directory=sm8750 ;;
-        6.12.*-android16-*)
-            directory=$(android16_module_directory) || return 1 ;;
-        6.18.*-android17-*)
-            sm89xx_module_kind >/dev/null || return 1
-            directory=sm89xx/android17-5-4k ;;
-        *) return 1 ;;
-    esac
-    printf '%s/modules/%s/smem473-ro.ko\n' "$bundle" "$directory"
-}
-
-# Optional boot plan. Keep the module lifetime and cleanup separate from CPR.
-read_smem473() (
-    asset=$(smem473_asset) || exit 0
-    [ -r "$asset" ] || exit 0
-    mod=sm8750_smem473_ro
-    params="$modules/$mod/parameters"
-    exec 8>"$root/memory-capture.lock"
-    flock -n 8 8>&8 || exit 0
-    [ ! -d "$modules/$mod" ] || exit 0
-    id=$(cat "$boot_file") || exit 0
-    owner=${work##*/}
-    cp "$asset" "$work/$mod.ko" || exit 0
-    cleanup_smem473() {
-        trap - EXIT HUP INT TERM
-        [ "$(cat "$params/owner" 2>/dev/null)" = "$owner" ] || exit 1
-        rmmod "$mod" || exit 1
-    }
-    # Defer cancellation until the owner-checked exit trap is armed.
-    interrupted=0
-    trap 'interrupted=1' HUP INT TERM
-    insmod "$work/$mod.ko" "owner=$owner" 2>/dev/null || exit 0
-    trap cleanup_smem473 EXIT
-    trap 'exit 143' HUP INT TERM
-    [ "$interrupted" = 0 ] || exit 143
-    [ "$(cat "$params/owner")" = "$owner" ] || exit 1
-    size=$(cat "$params/item_size") || exit 0
-    case "$size" in ''|*[!0-9]*|0*) exit 0 ;; esac
-    [ "$size" -ge 6 ] && [ "$size" -le 16384 ] || exit 0
-    hex=
-    remaining=$((size * 2))
-    i=0
-    while [ "$remaining" -gt 0 ]; do
-        expected=$remaining
-        [ "$expected" -le 2048 ] || expected=2048
-        part=$(cat "$params/part$i") || exit 0
-        [ "${#part}" = "$expected" ] || exit 0
-        case "$part" in *[!0-9a-f]*) exit 0 ;; esac
-        hex=$hex$part
-        remaining=$((remaining - expected))
-        i=$((i + 1))
-    done
-    cleanup_smem473
-    [ "$id" = "$(cat "$boot_file")" ] || exit 0
-    printf 'SMEM473 %s %s\n' "$id" "$hex"
-)
-
 if [ "$action" = cpr_rails ]; then
     [ "$#" = 0 ] || die "电源轨参数无效"
     [ "$(id -u)" = 0 ] || die "需要 Root 权限"
@@ -1460,7 +1391,6 @@ if [ "$action" = cpr_rails ]; then
     [ -z "$vplan_mini_dev" ] || set -- "$@" --vplan-mini "$vplan_mini_dev"
     [ -z "$vplan_dev" ] || set -- "$@" --vplan "$vplan_dev"
     "$work/cpr_rails_tool" "$@"
-    read_smem473
     exit $?
 fi
 

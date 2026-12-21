@@ -473,8 +473,6 @@
     <string name="rails_sheet_state_active">有効</string>
     <string name="rails_sheet_meta_with_state">%1$s · %2$d 段 · %3$s · %4$s</string>
     <string name="rails_no_change_short">変化なし</string>
-    <string name="rails_smem">SMEM 起動時プラン</string>
-    <string name="rails_smem_footer">SMEM は起動時の電圧プランを示します。リアルタイムの電圧ではありません。その他の値はファームウェアとヒューズから算出します。</string>
     <string name="rails_info_footer_stock">端末の読み取り専用ヒューズと有効スロットのファームウェアから算出した純正電圧プランを表示しています。降圧を有効にして再起動すると前後比較が表示されます。</string>
     <string name="rails_info_footer">システム電源レールの比較は読み取り専用ヒューズとファームウェアから直接算出され、事前のベースライン保存は不要です。</string>
     <string name="rail_ebi_short">DDR メモリコントローラ・PHY</string>
